@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 COPY --from=builder /usr/src/axmg/target/release/harness /usr/local/bin/axmg-harness
 
-LABEL org.opencontainers.image.source="https://github.com/dchrnv/axmg"
+LABEL org.opencontainers.image.source="https://github.com/dchrnv/axmv2"
 LABEL org.opencontainers.image.description="axmg — Universal Merkle DAG Associative Memory Engine"
 LABEL org.opencontainers.image.licenses="AGPL-3.0"
 

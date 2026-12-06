@@ -34,9 +34,6 @@ jobs:
           body: |
             ### 🚀 axmg ${{ github.ref_name }} — Universal Merkle DAG Associative Memory Engine
 
-            - **crates.io:** [https://crates.io/crates/axmg](https://crates.io/crates/axmg)
-            - **docs.rs:** [https://docs.rs/axmg](https://docs.rs/axmg)
-
             #### Quickstart
             ```toml
             [dependencies]

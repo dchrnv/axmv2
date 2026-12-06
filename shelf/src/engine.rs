@@ -205,6 +205,50 @@ pub struct TimelineEntry {
     pub surprise_score: f64,
     pub verdict: String,
     pub new_tokens: usize,
+    /// Точные байты записи в шестнадцатеричном виде. Заполняется только для
+    /// входа, не являющегося корректным UTF-8 (в `text` тогда лежит
+    /// человекочитаемая заглушка). Нужно, чтобы холодный старт восстанавливал
+    /// именно поданные байты, а не заглушку. Старые журналы без поля читаются.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_hex: Option<String>,
+}
+
+impl TimelineEntry {
+    /// Байты, поданные на вход при создании записи.
+    pub fn raw_bytes(&self) -> Vec<u8> {
+        match self.bytes_hex.as_deref().and_then(hex_decode) {
+            Some(bytes) => bytes,
+            None => self.text.as_bytes().to_vec(),
+        }
+    }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    s.as_bytes()
+        .chunks(2)
+        .map(|p| Some((val(p[0])? << 4) | val(p[1])?))
+        .collect()
 }
 
 /// Статистика текущего состояния ядра памяти.
@@ -312,7 +356,7 @@ impl Axmg {
 
         // Восстановление последовательности и оборота из сохранённого таймлайна
         for entry in &timeline {
-            let ids = StreamingRecognizer::recognize(&wheel.store, entry.text.as_bytes());
+            let ids = StreamingRecognizer::recognize(&wheel.store, &entry.raw_bytes());
             wheel.sequence.ids.extend(ids);
         }
         if let Some(last) = timeline.last() {
@@ -370,7 +414,7 @@ impl Axmg {
         // 4. Опциональный автоматический ACID-сброс в redb
         if self.config.auto_save {
             if let Some(ref db_path) = self.config.db_path {
-                save_all(&self.wheel.store, &self.death_log, db_path)?;
+                save_all(&mut self.wheel.store, &self.death_log, db_path)?;
             }
         }
 
@@ -380,9 +424,9 @@ impl Axmg {
             .unwrap_or_default()
             .as_secs();
 
-        let display_text = match std::str::from_utf8(bytes) {
-            Ok(s) => s.to_string(),
-            Err(_) => format!("<binary data: {} bytes>", bytes.len()),
+        let (display_text, bytes_hex) = match std::str::from_utf8(bytes) {
+            Ok(s) => (s.to_string(), None),
+            Err(_) => (format!("<binary data: {} bytes>", bytes.len()), Some(hex_encode(bytes))),
         };
 
         let verdict_str = match report.verdict {
@@ -399,6 +443,7 @@ impl Axmg {
             surprise_score: (report.surprise_score * 1000.0).round() / 1000.0,
             verdict: verdict_str.to_string(),
             new_tokens: report.new_tokens_count,
+            bytes_hex,
         };
 
         if let Some(ref tl_path) = self.config.timeline_path {
@@ -539,9 +584,9 @@ impl Axmg {
     }
 
     /// Принудительно сохраняет состояние (Store и DeathLog) в redb.
-    pub fn save(&self) -> Result<(), AxmgError> {
+    pub fn save(&mut self) -> Result<(), AxmgError> {
         if let Some(ref db_path) = self.config.db_path {
-            save_all(&self.wheel.store, &self.death_log, db_path)?;
+            save_all(&mut self.wheel.store, &self.death_log, db_path)?;
         }
         Ok(())
     }
@@ -654,5 +699,81 @@ mod tests {
 
         let _ = std::fs::remove_file(&tmp_db);
         let _ = std::fs::remove_file(&tmp_tl);
+    }
+
+    fn expand(engine: &Axmg) -> Vec<u8> {
+        let store = engine.store();
+        engine
+            .wheel()
+            .sequence
+            .ids
+            .iter()
+            .flat_map(|&id| store.bytes_of(id))
+            .collect()
+    }
+
+    #[test]
+    fn test_cold_start_restores_binary_bytes_and_counts() {
+        let mut tmp_db = std::env::temp_dir();
+        tmp_db.push(format!("axmg_engine_bin_{}.redb", std::process::id()));
+        let mut tmp_tl = std::env::temp_dir();
+        tmp_tl.push(format!("axmg_engine_bin_{}_tl.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&tmp_db);
+        let _ = std::fs::remove_file(&tmp_tl);
+
+        // Не-UTF-8 вход (MIDI-подобный): повторяющиеся байты 0x90, 0x80, 0xFF
+        let binary: Vec<u8> = vec![0x90, 0x3c, 0x40, 0x80, 0x3c, 0x00, 0x90, 0x3c, 0x40, 0x80, 0x3c, 0x00, 0xff];
+        assert!(std::str::from_utf8(&binary).is_err());
+
+        let (expected_bytes, counts_before, tokens_before) = {
+            let mut engine = AxmgBuilder::new()
+                .db_path(&tmp_db)
+                .timeline_path(&tmp_tl)
+                .build()
+                .unwrap();
+            engine.ingest("cat sat on the mat. cat sat on the mat.").unwrap();
+            engine.ingest_bytes(&binary).unwrap();
+            let store = engine.store();
+            let counts: Vec<u64> = (0..store.len() as u32).map(|i| store.count_of(i)).collect();
+            (expand(&engine), counts, store.len())
+        };
+        assert!(counts_before.iter().sum::<u64>() > 0);
+
+        let engine = AxmgBuilder::new()
+            .db_path(&tmp_db)
+            .timeline_path(&tmp_tl)
+            .build()
+            .unwrap();
+
+        // Последовательность после холодного старта раскрывается ровно в поданные байты
+        assert_eq!(expand(&engine), expected_bytes, "байты после холодного старта разошлись с поданными");
+        assert!(
+            !String::from_utf8_lossy(&expand(&engine)).contains("<binary data"),
+            "в последовательность не должна попадать заглушка"
+        );
+        // Счётчики восстановлены
+        assert_eq!(engine.store().len(), tokens_before);
+        for (id, &before) in counts_before.iter().enumerate() {
+            assert_eq!(engine.store().count_of(id as u32), before, "счётчик id={id}");
+        }
+
+        let _ = std::fs::remove_file(&tmp_db);
+        let _ = std::fs::remove_file(&tmp_tl);
+    }
+
+    #[test]
+    fn test_old_timeline_without_bytes_hex_still_reads() {
+        let line = r#"{"revolution":1,"timestamp":0,"context_tag":"general","text":"abc","surprise_score":0.0,"verdict":"FAMILIAR","new_tokens":0}"#;
+        let entry: TimelineEntry = serde_json::from_str(line).unwrap();
+        assert!(entry.bytes_hex.is_none());
+        assert_eq!(entry.raw_bytes(), b"abc");
+    }
+
+    #[test]
+    fn test_hex_round_trip_all_bytes() {
+        let all: Vec<u8> = (0..=255u8).collect();
+        assert_eq!(hex_decode(&hex_encode(&all)).unwrap(), all);
+        assert!(hex_decode("abc").is_none());
+        assert!(hex_decode("zz").is_none());
     }
 }

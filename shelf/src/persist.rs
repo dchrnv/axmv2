@@ -1,10 +1,17 @@
 //! Шаг 6: персистентность полки на redb.
 //!
-//! Персистится ТОЛЬКО тело (level + children, в порядке рождения) — это и
-//! есть "неизменная история" по INVARIANTS.md. Счётчики (counts) —
-//! восстановимый вид, а не часть истории, и из одного лишь тела не
-//! восстанавливаются (нужна была бы отдельная история встреч) — решение
-//! их не персистить зафиксировано явно, не тихой экономией места.
+//! Тело (level + children, в порядке рождения) — это "неизменная история"
+//! по INVARIANTS.md. Функции `save`/`load` работают только с телом.
+//!
+//! **Счётчики (axmv2).** Счётчики встреч — не часть истории и из одного
+//! лишь тела не восстанавливаются. В axmg их не персистили, из-за чего
+//! после холодного старта все счётчики были нулевыми и менялись
+//! `top_concepts`. В axmv2 `save_all`/`load_all` дополнительно хранят
+//! счётчики в отдельной таблице `counts` как снимок (токен -> значение):
+//! это перезаписываемый вид, не история. Пишутся только изменившиеся
+//! с прошлого сохранения (`Store::dirty_counts`), отсутствие записи
+//! означает 0. База без таблицы `counts` (старый формат) загружается
+//! с нулевыми счётчиками, как раньше.
 //!
 //! Append-only: `save` дописывает только токены, рождённые после
 //! последнего сохранения (определяется по числу уже записанных строк —
@@ -52,6 +59,7 @@ use std::fmt;
 use std::path::Path;
 
 const BODY_TABLE: TableDefinition<u32, (u32, Vec<u32>)> = TableDefinition::new("body");
+const COUNTS_TABLE: TableDefinition<u32, u64> = TableDefinition::new("counts");
 
 #[derive(Debug)]
 pub enum LoadError {
@@ -151,8 +159,10 @@ pub fn load(path: &Path) -> Result<Store, LoadError> {
     Ok(store)
 }
 
-/// Атомарно сохраняет в redb тела токенов Store и события DeathLog в единой транзакции (ACID).
-pub fn save_all(store: &Store, death_log: &DeathLog, path: &Path) -> Result<(), redb::Error> {
+/// Атомарно сохраняет в redb тела токенов Store, изменившиеся счётчики и события DeathLog
+/// в единой транзакции (ACID). Принимает `&mut Store`: после успешного коммита сбрасываются
+/// пометки изменённых счётчиков.
+pub fn save_all(store: &mut Store, death_log: &DeathLog, path: &Path) -> Result<(), redb::Error> {
     let db = Database::create(path)?;
     let write_txn = db.begin_write()?;
     {
@@ -170,8 +180,15 @@ pub fn save_all(store: &Store, death_log: &DeathLog, path: &Path) -> Result<(), 
         for (i, &event) in death_log.events().iter().enumerate().skip(already_persisted_events as usize) {
             death_table.insert(i as u32, encode_event(event))?;
         }
+
+        // 3. Сохраняем изменившиеся счётчики (снимок, перезапись по ключу)
+        let mut counts_table = write_txn.open_table(COUNTS_TABLE)?;
+        for (id, count) in store.dirty_counts() {
+            counts_table.insert(id, count)?;
+        }
     }
     write_txn.commit()?;
+    store.mark_counts_clean();
     Ok(())
 }
 
@@ -204,6 +221,17 @@ pub fn load_all(path: &Path) -> Result<(Store, DeathLog), LoadError> {
                 expected_id: id,
                 replayed_id: replayed,
             });
+        }
+    }
+
+    // 1б. Восстанавливаем счётчики (если таблицы нет — старая база, счётчики 0)
+    if let Ok(counts_table) = read_txn.open_table(COUNTS_TABLE) {
+        for entry in counts_table.iter().map_err(redb::Error::from)? {
+            let (key, value) = entry.map_err(redb::Error::from)?;
+            let id = key.value();
+            if (id as usize) < store.len() {
+                store.restore_count(id, value.value());
+            }
         }
     }
 
@@ -418,13 +446,82 @@ mod tests {
         death_log.mark(&wheel);
         death_log.weight_cut(&wheel);
 
-        save_all(&wheel.store, &death_log, &path).expect("save_all");
+        save_all(&mut wheel.store, &death_log, &path).expect("save_all");
 
         let (loaded_store, loaded_log) = load_all(&path).expect("load_all");
 
         assert_eq!(loaded_store.len(), wheel.store.len());
         assert_eq!(loaded_log.events().len(), death_log.events().len());
         assert_eq!(loaded_log.focused_set(), death_log.focused_set());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn save_all_persists_counts_across_cold_start() {
+        use crate::merge::TieBreak;
+        use crate::wheel::WheelState;
+
+        let path = tmp_db_path("counts_cold_start");
+        let mut wheel = WheelState::new();
+        wheel.turn(b"hello world of axmg hello world of axmg", 2, TieBreak::BirthOrder);
+        let death_log = DeathLog::new();
+
+        save_all(&mut wheel.store, &death_log, &path).expect("save_all");
+        let (loaded, _) = load_all(&path).expect("load_all");
+
+        let total_before: u64 = (0..wheel.store.len() as TokenId).map(|i| wheel.store.count_of(i)).sum();
+        let total_after: u64 = (0..loaded.len() as TokenId).map(|i| loaded.count_of(i)).sum();
+        assert!(total_before > 0, "тест бессмыслен без счётчиков");
+        assert_eq!(total_after, total_before, "сумма счётчиков после холодного старта разошлась");
+        for id in 0..wheel.store.len() as TokenId {
+            assert_eq!(loaded.count_of(id), wheel.store.count_of(id), "счётчик id={id}");
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn counts_are_saved_incrementally_and_overwritten() {
+        let path = tmp_db_path("counts_incremental");
+        let death_log = DeathLog::new();
+
+        let mut store = Store::new();
+        store.init_factory();
+        let ab = store.intern(1, &[b'a' as u32, b'b' as u32]);
+        store.touch(ab);
+        store.touch(ab);
+        save_all(&mut store, &death_log, &path).expect("первое сохранение");
+
+        // Второе сохранение: счётчик ab вырос, у 'c' появился первый
+        store.touch(ab);
+        store.touch(b'c' as u32);
+        save_all(&mut store, &death_log, &path).expect("второе сохранение");
+
+        // Третье сохранение без изменений не должно ничего ломать
+        save_all(&mut store, &death_log, &path).expect("третье сохранение");
+
+        let (loaded, _) = load_all(&path).expect("load_all");
+        assert_eq!(loaded.count_of(ab), 3, "значение должно быть перезаписано, а не продублировано");
+        assert_eq!(loaded.count_of(b'c' as u32), 1);
+        assert_eq!(loaded.count_of(b'z' as u32), 0);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn database_without_counts_table_loads_with_zero_counts() {
+        // Старый формат: таблицы counts нет. Пишем только тела через save().
+        let path = tmp_db_path("legacy_no_counts");
+        let mut store = Store::new();
+        store.init_factory();
+        let ab = store.intern(1, &[b'a' as u32, b'b' as u32]);
+        store.touch(ab);
+        save(&store, &path).expect("save тел");
+
+        let (loaded, _) = load_all(&path).expect("старая база должна загружаться");
+        assert_eq!(loaded.len(), store.len());
+        assert_eq!(loaded.count_of(ab), 0);
 
         let _ = std::fs::remove_file(&path);
     }

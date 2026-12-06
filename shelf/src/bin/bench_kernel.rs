@@ -196,7 +196,7 @@ fn main() {
     }
 
     let t_save = Instant::now();
-    axmg::persist::save_all(&wheel.store, &death_log, &test_db).expect("save_all");
+    axmg::persist::save_all(&mut wheel.store, &death_log, &test_db).expect("save_all");
     let save_ms = t_save.elapsed().as_secs_f64() * 1000.0;
 
     let t_load = Instant::now();

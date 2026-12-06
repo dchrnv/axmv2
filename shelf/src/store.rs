@@ -111,6 +111,11 @@ pub struct Store {
     children_arena: Vec<TokenId>,
     counts: Vec<u64>,
     birth_log: Vec<TokenId>,
+    /// Токены, чьи счётчики изменились с последнего успешного сохранения
+    /// (`mark_counts_clean`). Нужны, чтобы сохранять счётчики дозаписью
+    /// только изменившегося, а не всего массива на каждом `save`.
+    dirty_counts: Vec<TokenId>,
+    count_dirty: Vec<bool>,
 }
 
 impl Store {
@@ -125,6 +130,8 @@ impl Store {
             children_arena: Vec::new(),
             counts: Vec::new(),
             birth_log: Vec::new(),
+            dirty_counts: Vec::new(),
+            count_dirty: Vec::new(),
         }
     }
 
@@ -150,6 +157,7 @@ impl Store {
         self.children_start.push(start);
         self.children_len.push(children.len() as u32);
         self.counts.push(0);
+        self.count_dirty.push(false);
         self.birth_log.push(id);
         self.hash_index.insert(hash, id);
         id
@@ -197,6 +205,33 @@ impl Store {
 
     pub fn touch(&mut self, id: TokenId) {
         self.counts[id as usize] += 1;
+        if !self.count_dirty[id as usize] {
+            self.count_dirty[id as usize] = true;
+            self.dirty_counts.push(id);
+        }
+    }
+
+    /// Установить счётчик при загрузке с диска. Не помечает токен как
+    /// изменённый: значение уже лежит на диске.
+    pub fn restore_count(&mut self, id: TokenId, count: u64) {
+        self.counts[id as usize] = count;
+    }
+
+    /// Пары (токен, счётчик) для тех токенов, у которых счётчик изменился
+    /// с последнего успешного сохранения.
+    pub fn dirty_counts(&self) -> Vec<(TokenId, u64)> {
+        self.dirty_counts
+            .iter()
+            .map(|&id| (id, self.counts[id as usize]))
+            .collect()
+    }
+
+    /// Сбросить пометки изменений. Вызывать только после успешного коммита.
+    pub fn mark_counts_clean(&mut self) {
+        for &id in &self.dirty_counts {
+            self.count_dirty[id as usize] = false;
+        }
+        self.dirty_counts.clear();
     }
 
     pub fn count_of(&self, id: TokenId) -> u64 {

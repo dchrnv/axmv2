@@ -9,3 +9,10 @@ __pycache__/
 experiment_results.json
 arch/
 agent_project_staging/
+
+# локальные материалы, не входят в репозиторий
+Icon/
+docs/corpus/binary/
+docs/corpus/data.json
+docs/corpus/games/
+docs/corpus/text/

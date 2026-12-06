@@ -48,12 +48,13 @@
 ## 5. Репозиторий
 
 - Адрес: https://github.com/dchrnv/axmv2 (remote `origin`, подключён в рабочей копии).
-- Обновлены ссылки на axmg: `shelf/Cargo.toml` (`repository`, `homepage`; поле `documentation` удалено, крейт не опубликован), метка в `Dockerfile`, текст релиза в `.github/workflows/release.yml` (убраны ссылки на crates.io и docs.rs).
+- Обновлены ссылки на axmg: `shelf/Cargo.toml` (`repository`, `homepage`; поле `documentation` удалено). Крейт `axmg` 0.1.0 опубликован на crates.io (2026-10-04, владелец dchrnv), метка в `Dockerfile`, текст релиза в `.github/workflows/release.yml` (убраны ссылки на crates.io и docs.rs).
 
 Отложено:
 
-- Имя крейта `axmg` в `shelf/Cargo.toml` и во всех командах `cargo -p axmg`: переименование отдельным шагом.
-- Что из корпусов (`docs/corpus/`), `Icon/`, схем модели и `shelf/examples/cross_script_probe.rs` попадает в репозиторий: решение не принято, файлы пока не закоммичены.
+- Имя крейта: пока остаётся `axmg`. Публикация обновления под тем же именем — новая версия (0.2.0: изменены сигнатуры `save`/`save_all`, удалён `open_mmap`, новый тип записи лога); 0.1.0 на crates.io неизменна. Переименование создало бы на crates.io отдельный пакет; решение отложено до расхождения API с axmg.
+- Корпуса и `Icon/`: в `.gitignore` добавлены `Icon/`, `docs/corpus/binary/`, `docs/corpus/data.json`, `docs/corpus/games/`, `docs/corpus/text/`. Два файла, которые читают тесты (`docs/corpus/bhagavad_gita.txt`, `docs/corpus/Стихи 2025.md`), остаются в репозитории: без них падают `persist::round_trip_on_real_corpus_excerpt` и тест оборотов в `wheel.rs`.
+- Не решено: `model_structure.drawio.svg` и `shelf/examples/cross_script_probe.rs`.
 
 ## 6. Журнал
 
@@ -61,3 +62,4 @@
 - 2026-12-06: переписан README; добавлены пометки о происхождении в INVARIANTS.md, DEV_GUIDE.md, docs/GUIDE.md; исправлены абсолютные ссылки и устаревший бейдж статуса в shelf/README.md. Код не менялся.
 - 2026-12-06: подключён репозиторий https://github.com/dchrnv/axmv2; обновлены ссылки на axmg в метаданных и сборочных файлах.
 - 2026-12-06: исправлены дефекты раздела 3 (коммиты 69b8c0c, bc4c17c, a9c23bd): счётчики на диске, точные байты в журнале, цельные символы UTF-8 на уровне 0, окончательный срез по весу (событие `Cut`, тип 2 в логе), рабочий порт и `Axmg::receive`, шапка `surprise.rs`. Тесты: 120 в крейте; для каждого исправления проверено, что тест падает без правки (кроме порта и шапки). Не запушено.
+- 2026-12-06: коммиты ремонта запушены. Принято: имя крейта пока `axmg`; корпуса (кроме двух файлов для тестов) и `Icon/` в `.gitignore`.

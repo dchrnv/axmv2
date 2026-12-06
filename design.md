@@ -54,7 +54,7 @@
 
 - Имя крейта: пока остаётся `axmg`. Публикация обновления под тем же именем — новая версия (0.2.0: изменены сигнатуры `save`/`save_all`, удалён `open_mmap`, новый тип записи лога); 0.1.0 на crates.io неизменна. Переименование создало бы на crates.io отдельный пакет; решение отложено до расхождения API с axmg.
 - Корпуса и `Icon/`: в `.gitignore` добавлены `Icon/`, `docs/corpus/binary/`, `docs/corpus/data.json`, `docs/corpus/games/`, `docs/corpus/text/`. Два файла, которые читают тесты (`docs/corpus/bhagavad_gita.txt`, `docs/corpus/Стихи 2025.md`), остаются в репозитории: без них падают `persist::round_trip_on_real_corpus_excerpt` и тест оборотов в `wheel.rs`.
-- Не решено: `model_structure.drawio.svg` и `shelf/examples/cross_script_probe.rs`.
+- `model_structure.drawio.svg` заменён схемой `docs/architecture.svg` (стиль «тушь», отражает текущее состояние: единицы входа, `Cut`, порт, счётчики); старый файл в `.gitignore`. `shelf/examples/cross_script_probe.rs` — разовая проверка на локальных корпусах, которые не входят в репозиторий; в `.gitignore`.
 
 ## 6. Журнал
 
@@ -63,3 +63,4 @@
 - 2026-12-06: подключён репозиторий https://github.com/dchrnv/axmv2; обновлены ссылки на axmg в метаданных и сборочных файлах.
 - 2026-12-06: исправлены дефекты раздела 3 (коммиты 69b8c0c, bc4c17c, a9c23bd): счётчики на диске, точные байты в журнале, цельные символы UTF-8 на уровне 0, окончательный срез по весу (событие `Cut`, тип 2 в логе), рабочий порт и `Axmg::receive`, шапка `surprise.rs`. Тесты: 120 в крейте; для каждого исправления проверено, что тест падает без правки (кроме порта и шапки). Не запушено.
 - 2026-12-06: коммиты ремонта запушены. Принято: имя крейта пока `axmg`; корпуса (кроме двух файлов для тестов) и `Icon/` в `.gitignore`.
+- 2026-12-06: добавлена схема `docs/architecture.svg`; решено по `model_structure.drawio.svg` и `cross_script_probe.rs` (в `.gitignore`).

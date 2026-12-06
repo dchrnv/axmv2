@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1612" width="1200" height="1612" xmlns:c2pa="http://c2pa.org/manifest">
+<title>axmg: устройство ядра</title>
+<defs>
+<filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
+ <feTurbulence type="turbulence" baseFrequency="0.03" numOctaves="3" seed="7" result="n"/>
+ <feDisplacementMap in="SourceGraphic" in2="n" scale="3.2" xChannelSelector="R" yChannelSelector="G"/>
+</filter>
+<filter id="paper" x="0" y="0" width="100%" height="100%">
+ <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3" result="t"/>
+ <feColorMatrix in="t" type="matrix" values="0 0 0 0 0.35  0 0 0 0 0.3  0 0 0 0 0.22  0 0 0 0.09 0"/>
+</filter>
+<linearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+ <stop offset="0" stop-color="#1d1b19" stop-opacity="0.10"/>
+ <stop offset="1" stop-color="#1d1b19" stop-opacity="0.025"/>
+</linearGradient>
+<marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+ <path d="M1 1 L9 5 L1 9 L3.2 5 Z" fill="#1d1b19"/>
+</marker>
+</defs>
+<rect width="1200" height="1612" fill="#f2ecdf"/>
+<rect width="1200" height="1612" filter="url(#paper)"/>
+<g filter="url(#ink)">
+<rect x="60" y="150" width="640" height="130" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="63" y="153" width="640" height="130" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M82,200 C150,196 230,203 310,199 C230,205 150,204 82,200 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="60" y="320" width="640" height="340" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="63" y="323" width="640" height="340" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M82,370 C150,366 230,373 310,369 C230,375 150,374 82,370 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="60" y="700" width="640" height="140" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="63" y="703" width="640" height="140" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M82,750 C150,746 230,753 310,749 C230,755 150,754 82,750 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="60" y="880" width="640" height="250" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="63" y="883" width="640" height="250" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M82,930 C150,926 230,933 310,929 C230,935 150,934 82,930 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="760" y="150" width="380" height="210" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="763" y="153" width="380" height="210" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M782,200 C850,196 930,203 1010,199 C930,205 850,204 782,200 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="760" y="400" width="380" height="250" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="763" y="403" width="380" height="250" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M782,450 C850,446 930,453 1010,449 C930,455 850,454 782,450 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="760" y="690" width="380" height="250" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="763" y="693" width="380" height="250" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M782,740 C850,736 930,743 1010,739 C930,745 850,744 782,740 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="760" y="980" width="380" height="180" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="763" y="983" width="380" height="180" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M782,1030 C850,1026 930,1033 1010,1029 C930,1035 850,1034 782,1030 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="60" y="1190" width="1080" height="140" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="63" y="1193" width="1080" height="140" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M82,1240 C150,1236 230,1243 310,1239 C230,1245 150,1244 82,1240 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<rect x="60" y="1370" width="1080" height="120" rx="16" fill="url(#wash)" stroke="#1d1b19" stroke-width="2.4"/>
+<rect x="63" y="1373" width="1080" height="120" rx="16" fill="none" stroke="#1d1b19" stroke-opacity="0.22" stroke-width="1.2"/>
+<path d="M82,1420 C150,1416 230,1423 310,1419 C230,1425 150,1424 82,1420 Z" fill="#1d1b19" fill-opacity="0.75"/>
+<path d="M380,282 C382,296 378,308 380,318" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<path d="M380,662 C382,676 378,690 380,698" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<path d="M380,842 C382,856 378,868 380,878" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<path d="M760,330 C740,336 720,334 702,338" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ah)"/>
+<path d="M760,560 C735,560 730,600 730,760 C730,860 730,930 702,985" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="7 6" marker-end="url(#ah)"/>
+<path d="M380,1132 C382,1160 378,1172 380,1188" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<path d="M950,1162 C952,1172 948,1180 950,1188" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<path d="M600,1332 C602,1345 598,1358 600,1368" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<path d="M600,1492 C602,1506 598,1518 600,1530" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<rect x="205.0" y="379.0" width="150" height="30" rx="15.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<rect x="144.0" y="447.0" width="92" height="30" rx="15.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<rect x="335.0" y="447.0" width="70" height="30" rx="15.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M250,407 L205,447" stroke="#1d1b19" stroke-opacity="0.8" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<path d="M310,407 L355,447" stroke="#1d1b19" stroke-opacity="0.8" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<circle cx="95" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M190,477 L95,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="133" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M190,477 L133,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="171" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M190,477 L171,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="209" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M190,477 L209,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="247" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M190,477 L247,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="285" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M190,477 L285,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="332" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M370,477 L332,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="370" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M370,477 L370,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<circle cx="408" cy="525" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M370,477 L408,512" stroke="#1d1b19" stroke-opacity="0.6" stroke-width="1.5" stroke-linecap="round" fill="none"/>
+<rect x="76" y="588" width="368" height="34" rx="17" fill="#1d1b19" fill-opacity="0.82"/>
+<path d="M95,538 L95,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M133,538 L133,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M171,538 L171,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M209,538 L209,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M247,538 L247,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M285,538 L285,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M332,538 L332,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M370,538 L370,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<path d="M408,538 L408,588" stroke="#1d1b19" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+<rect x="84" y="940" width="104" height="46" rx="12" fill="#1d1b19" fill-opacity="0.07" stroke="#1d1b19" stroke-width="2"/>
+<path d="M192,963 L214,963" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<rect x="219" y="940" width="104" height="46" rx="12" fill="#1d1b19" fill-opacity="0.14" stroke="#1d1b19" stroke-width="2"/>
+<path d="M327,963 L349,963" fill="none" stroke="#1d1b19" stroke-width="2.2" stroke-linecap="round" marker-end="url(#ah)"/>
+<rect x="354" y="940" width="104" height="46" rx="12" fill="#1d1b19" fill-opacity="0.21000000000000002" stroke="#1d1b19" stroke-width="2"/>
+<path d="M490,950 C505,950 505,980 490,980" fill="none" stroke="#1d1b19" stroke-width="2"/>
+<circle cx="800" cy="825" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<circle cx="870" cy="795" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<circle cx="930" cy="840" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<circle cx="1010" cy="810" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<circle cx="1085" cy="845" r="13" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M813,821 L857,799" stroke="#1d1b19" stroke-opacity="0.7" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<path d="M883,800 L918,835" stroke="#1d1b19" stroke-opacity="0.7" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<path d="M943,838 L997,813" stroke="#1d1b19" stroke-opacity="0.7" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<path d="M1023,814 L1073,841" stroke="#1d1b19" stroke-opacity="0.7" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<path d="M813,830 L917,839" stroke="#1d1b19" stroke-opacity="0.7" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+<path d="M90,1262 v28 a52,9 0 0 0 104,0 v-28" fill="url(#wash)" stroke="#1d1b19" stroke-width="2"/>
+<ellipse cx="142" cy="1262" rx="52" ry="9" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M255,1262 v28 a52,9 0 0 0 104,0 v-28" fill="url(#wash)" stroke="#1d1b19" stroke-width="2"/>
+<ellipse cx="307" cy="1262" rx="52" ry="9" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<path d="M420,1262 v28 a52,9 0 0 0 104,0 v-28" fill="url(#wash)" stroke="#1d1b19" stroke-width="2"/>
+<ellipse cx="472" cy="1262" rx="52" ry="9" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<rect x="588" y="1252" width="150" height="42" rx="12" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2" stroke-dasharray="6 5"/>
+<rect x="210.0" y="1535.0" width="120" height="34" rx="17.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<rect x="375.0" y="1535.0" width="150" height="34" rx="17.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<rect x="565.0" y="1535.0" width="150" height="34" rx="17.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+<rect x="750.0" y="1535.0" width="100" height="34" rx="17.0" fill="#f2ecdf" stroke="#1d1b19" stroke-width="2"/>
+</g>
+<rect x="1062" y="40" width="64" height="64" rx="10" fill="#a63a2c" fill-opacity="0.9"/>
+<text x="1094" y="86" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="34" fill="#f2ecdf" font-weight="bold" font-style="normal" text-anchor="middle">ax</text>
+<text x="60" y="78" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="46" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">axmg</text>
+<text x="60" y="112" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="18" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">ассоциативная память на Merkle-DAG · устройство ядра axmv2</text>
+<text x="84" y="186" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">1 · Единицы входа</text>
+<text x="680" y="184" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">utf8.rs</text>
+<text x="84" y="356" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">2 · Хранилище</text>
+<text x="680" y="354" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">store.rs</text>
+<text x="84" y="736" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">3 · Колесо</text>
+<text x="680" y="734" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">wheel.rs · merge.rs</text>
+<text x="84" y="916" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">4 · Фокус и забывание</text>
+<text x="680" y="914" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">death.rs</text>
+<text x="784" y="186" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">Распознаватель</text>
+<text x="1120" y="184" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">recognizer.rs</text>
+<text x="784" y="436" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">Порт</text>
+<text x="1120" y="434" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">port.rs</text>
+<text x="784" y="726" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">Ассоциации</text>
+<text x="1120" y="724" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">cooc · ppmi · recall</text>
+<text x="784" y="1016" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">Удивление</text>
+<text x="1120" y="1014" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">surprise.rs</text>
+<text x="84" y="1226" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">5 · Хранение</text>
+<text x="1120" y="1224" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">persist.rs · engine.rs</text>
+<text x="84" y="1406" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="22" fill="#1d1b19" font-weight="bold" font-style="normal" text-anchor="start">6 · Фасад Axmg</text>
+<text x="1120" y="1404" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="13" fill="#5a554d" font-weight="normal" font-style="normal" text-anchor="end">engine.rs</text>
+<text x="280" y="399" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">привет мир</text>
+<text x="190" y="467" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">привет</text>
+<text x="370" y="467" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">мир</text>
+<text x="95" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">п</text>
+<text x="133" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">р</text>
+<text x="171" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">и</text>
+<text x="209" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">в</text>
+<text x="247" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">е</text>
+<text x="285" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">т</text>
+<text x="332" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">м</text>
+<text x="370" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">и</text>
+<text x="408" y="530" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">р</text>
+<text x="136" y="969" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">R−2</text>
+<text x="271" y="969" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">R−1</text>
+<text x="406" y="969" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">R</text>
+<text x="142" y="1283" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">body</text>
+<text x="307" y="1283" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">death_log</text>
+<text x="472" y="1283" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">counts</text>
+<text x="663" y="1278" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">timeline.jsonl</text>
+<text x="270" y="1557" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">агент LLM</text>
+<text x="450" y="1557" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">harness · JSON</text>
+<text x="640" y="1557" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">потоки событий</text>
+<text x="800" y="1557" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="middle">озвучка</text>
+<text x="708" y="322" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">читает</text>
+<text x="738" y="674" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">Focus</text>
+<text x="512" y="962" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">корни: касания за 3</text>
+<text x="512" y="980" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">оборота + 256 байт</text>
+<text x="896" y="792" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">+3.8</text>
+<text x="1030" y="795" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">+2.4</text>
+<text x="985" y="862" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="13.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">+4.7</text>
+<text x="105" y="616" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14" fill="#f2ecdf" font-weight="normal" font-style="normal" text-anchor="start">уровень 0 · 256 байт 0x00…0xFF</text>
+<text x="60" y="642" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="1" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start"></text>
+<text x="84" y="226" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Поток байт режется на единицы: корректный символ UTF-8</text>
+<text x="84" y="248" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">(2–4 байта) — одна единица, с первой встречи; остальные</text>
+<text x="84" y="270" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">байты — одиночные. Языка и алфавита код не знает.</text>
+<text x="470" y="396" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">id = SHA-256(уровень, дети):</text>
+<text x="470" y="418" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">одинаковое содержимое —</text>
+<text x="470" y="440" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">один токен.</text>
+<text x="470" y="462" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start"></text>
+<text x="470" y="484" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Тела токенов только</text>
+<text x="470" y="506" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">дописываются.</text>
+<text x="470" y="528" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start"></text>
+<text x="470" y="550" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Счётчики — отдельный вид,</text>
+<text x="470" y="572" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">сохраняются снимком.</text>
+<text x="84" y="784" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Оборот — порция потока до 64 КБ, режется по границе символа.</text>
+<text x="84" y="806" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Пара, встреченная не менее 2 раз, рождает токен следующего уровня.</text>
+<text x="84" y="828" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Единственное время системы — номер оборота.</text>
+<text x="84" y="1030" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Достижимость от корней вниз по составу: поглощённый токен жив.</text>
+<text x="84" y="1053" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Срез 25% пограничных с наименьшим PPMI-весом → событие Cut.</text>
+<text x="84" y="1076" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Cut окончателен: токен возвращается только прямым касанием.</text>
+<text x="84" y="1099" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Лог только дописывается: Focus · Unfocus · Cut, тела токенов целы.</text>
+<text x="784" y="226" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Shift-reduce, только чтение:</text>
+<text x="784" y="248" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">ищет готовые составы,</text>
+<text x="784" y="270" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">ничего не рождает.</text>
+<text x="784" y="292" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Символ на стыке чанков достраивается,</text>
+<text x="784" y="314" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">результат не зависит от нарезки.</text>
+<text x="784" y="474" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">снимок базы (только чтение)</text>
+<text x="784" y="496" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">→ распознать → Умеренность → Focus</text>
+<text x="784" y="518" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start"></text>
+<text x="784" y="540" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Умеренность отсекает перенасыщенный</text>
+<text x="784" y="562" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">хвост распределения; порог холодных</text>
+<text x="784" y="584" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">токенов по умолчанию выключен.</text>
+<text x="784" y="606" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">В фасаде: Axmg::receive</text>
+<text x="784" y="878" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">PPMI по окну со-встречаемости,</text>
+<text x="784" y="900" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">разреженная матрица, без эмбеддингов.</text>
+<text x="784" y="922" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">recall(запрос) → ассоциации + контекст</text>
+<text x="784" y="1056" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">S-static: сжатие замороженным словарём.</text>
+<text x="784" y="1078" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">S-growth: прирост на пробном прогоне</text>
+<text x="784" y="1100" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">(клон стора, настоящий не меняется).</text>
+<text x="784" y="1122" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Вердикт: знакомое · рост · шум;</text>
+<text x="784" y="1144" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">порог 1.25 — без калибровки.</text>
+<text x="780" y="1270" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Одна транзакция redb: тела, события, счётчики.</text>
+<text x="84" y="1321" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="14.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="start">Холодный старт проверяет DAG и восстанавливает счётчики и точные байты журнала.</text>
+<text x="84" y="1466" font-family="'JetBrains Mono','DejaVu Sans Mono',Consolas,monospace" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Axmg::in_memory · open · ingest · recall · receive · focus · prompt_context · check_surprise · save</text>
+<text x="84" y="1440" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="15" fill="#1d1b19" font-weight="normal" font-style="normal" text-anchor="start">Единый вход для внешних модулей: ядро собирается библиотекой, работает без нейросетей.</text>
+<text x="600" y="1600" font-family="'Noto Serif','PT Serif',Georgia,'Times New Roman',serif" font-size="12.5" fill="#5a554d" font-weight="normal" font-style="italic" text-anchor="middle">AGPL-3.0 · Rust 2024 · все названия модулей — файлы в shelf/src</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTpiOGY3MjdiMS05OTE4LTRkNjktYTc0Ny00MWM1YTZmMGEyZGMAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaEqWubz0xi/qe76cuo4x49kAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDoxZTA1NTA0MC1kYjc1LTQ4NzQtYjY4OC03MTY2M2Q3NDQwZTNscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoYl78FbjV5qRM8o0O+HyAegAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFgg/cerZyRbOJn1AL93edZG1QcaLPre5aUQHGO0edyUz3ukZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaF9Gt4KG59Gypl3Ve2AIUD0AAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIPEEIb1sb08z2l4LGwoHesrcBUvCCEY6mzfCy/cFHLP4ZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GYnmZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmI4ZjcyN2IxLTk5MTgtNGQ2OS1hNzQ3LTQxYzVhNmYwYTJkYy9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmEyOGIwYjYyLWIzNTUtNDA1NC1iNzc5LTg1MTRhYmIxOWNmMHJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCD9x6tnJFs4mfUAv3d51kbVBxos+t7lpRAcY7R53JTPe6JjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggCvu8y/VIwYog0mNII84Nk7KrYZWk3aMqEB1rVbWLZsaiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggSDaJSRHNYI1sq3ajlvkyehDpNTi5o+xwSxMKFoUHVOt0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQPne+PL4NLaEdyy/BbTQjEJqf30voqrZqgTI1vimHvtEICGdNqM0V/kFJkpdcznS0u0h9r+5hdrYnr00fl9gEqo=</c2pa:manifest></metadata></svg>

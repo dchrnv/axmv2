@@ -16,3 +16,5 @@ docs/corpus/binary/
 docs/corpus/data.json
 docs/corpus/games/
 docs/corpus/text/
+model_structure.drawio.svg
+shelf/examples/cross_script_probe.rs

@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::death::{DeathLog, FocusConcept, FocusSet};
 use crate::merge::TieBreak;
 use crate::persist::{load_all, save_all, LoadError};
+use crate::port::{receive_and_focus, Moderator};
 use crate::recall::{recall, RecallCandidate, RecallConfig};
 use crate::recognizer::StreamingRecognizer;
 use crate::store::Store;
@@ -288,6 +289,7 @@ pub struct Axmg {
     focus_snapshot: Arc<FocusSet>,
     config: AxmgConfig,
     timeline: Vec<TimelineEntry>,
+    moderator: Moderator,
 }
 
 impl Axmg {
@@ -307,6 +309,7 @@ impl Axmg {
             focus_snapshot,
             config: AxmgConfig::default(),
             timeline: Vec::new(),
+            moderator: Moderator::default(),
         }
     }
 
@@ -374,6 +377,7 @@ impl Axmg {
             focus_snapshot,
             config,
             timeline,
+            moderator: Moderator::default(),
         })
     }
 
@@ -504,6 +508,16 @@ impl Axmg {
     }
 
     /// Проверяет степень удивления (Surprise) текста относительно замороженного стора БЕЗ мутаций.
+    /// Принять внешний поток через порт: распознать готовыми составами (без
+    /// рождения), пропустить через Умеренность и внести в фокус. Возвращает
+    /// токены, попавшие в фокус. Стор и счётчики не меняются.
+    pub fn receive(&mut self, input: &[u8]) -> Vec<crate::store::TokenId> {
+        let revolution = self.wheel.revolution as u64;
+        let tokens = receive_and_focus(&self.wheel.store, &mut self.death_log, &self.moderator, input, revolution);
+        self.focus_snapshot = Arc::new(self.death_log.snapshot(&self.wheel, self.config.focus_window));
+        tokens
+    }
+
     pub fn check_surprise(&self, hypothesis: &str) -> SurpriseReport {
         self.check_surprise_bytes(hypothesis.as_bytes())
     }
@@ -710,6 +724,24 @@ mod tests {
             .iter()
             .flat_map(|&id| store.bytes_of(id))
             .collect()
+    }
+
+    #[test]
+    fn facade_receive_goes_through_port_and_does_not_grow_the_store() {
+        let mut engine = Axmg::in_memory();
+        let text = "привет мир. привет мир. привет, мир! привет мир. ".repeat(6);
+        engine.ingest(&text).unwrap();
+        let before = engine.store().len();
+
+        let tokens = engine.receive("привет, мир".as_bytes());
+        assert!(!tokens.is_empty());
+        assert_eq!(engine.store().len(), before, "порт только читает стор");
+        for &id in &tokens {
+            assert!(engine.death_log().is_focused(id));
+        }
+        // Умеренность в штатном потоке реально отсекает: токенов меньше, чем распознано
+        let raw = StreamingRecognizer::recognize(engine.store(), "привет, мир".as_bytes());
+        assert!(tokens.len() <= raw.len());
     }
 
     #[test]

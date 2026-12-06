@@ -64,6 +64,11 @@ pub const ONE_CONTEXT_DIVERSITY: usize = 2;
 pub enum FocusEvent {
     Focus { token: TokenId, revolution: u32 },
     Unfocus { token: TokenId, revolution: u32 },
+    /// Срез по весу (`weight_cut`): как `Unfocus`, но токен остаётся вне
+    /// фокуса, пока его не коснутся напрямую (не вернётся через `mark` только
+    /// потому, что достижим через живого родителя). Вернуть его может лишь
+    /// более поздний `Focus`.
+    Cut { token: TokenId, revolution: u32 },
 }
 
 /// Три естественных исхода одного вызова `DeathLog::mark` — не механика
@@ -192,6 +197,9 @@ pub fn reachable_set(store: &Store, roots: &HashSet<TokenId>) -> HashSet<TokenId
 pub struct DeathLog {
     events: Vec<FocusEvent>,
     focused: HashSet<TokenId>,
+    /// Токены, снятые срезом по весу и ещё не вернувшиеся в корни. Вид,
+    /// выводимый из лога (`replay_cut`), отдельно не хранится.
+    cut: HashSet<TokenId>,
 }
 
 impl DeathLog {
@@ -200,7 +208,8 @@ impl DeathLog {
     }
 
     pub fn from_parts(events: Vec<FocusEvent>, focused: HashSet<TokenId>) -> Self {
-        Self { events, focused }
+        let cut = Self::replay_cut(&events);
+        Self { events, focused, cut }
     }
 
     /// Пересчитать достижимость для текущего состояния Колеса и
@@ -216,6 +225,9 @@ impl DeathLog {
             .iter()
             .copied()
             .filter(|id| !self.focused.contains(id))
+            // Снятый срезом по весу возвращается только прямым касанием (корень),
+            // а не потому, что достижим через живого родителя.
+            .filter(|id| !self.cut.contains(id) || roots.contains(id))
             .collect();
         let mut newly_unfocused: Vec<TokenId> = self
             .focused
@@ -238,6 +250,7 @@ impl DeathLog {
                 let id = newly_focused[i];
                 self.events.push(FocusEvent::Focus { token: id, revolution: wheel.revolution });
                 self.focused.insert(id);
+                self.cut.remove(&id);
                 i += 1;
             } else {
                 let id = newly_unfocused[j];
@@ -250,6 +263,7 @@ impl DeathLog {
             let id = newly_focused[i];
             self.events.push(FocusEvent::Focus { token: id, revolution: wheel.revolution });
             self.focused.insert(id);
+            self.cut.remove(&id);
             i += 1;
         }
         while j < newly_unfocused.len() {
@@ -376,8 +390,9 @@ impl DeathLog {
         let mut newly_unfocused = 0usize;
         for &(id, _, _) in scored.iter().take(cut_count) {
             if self.focused.contains(&id) {
-                self.events.push(FocusEvent::Unfocus { token: id, revolution: wheel.revolution });
+                self.events.push(FocusEvent::Cut { token: id, revolution: wheel.revolution });
                 self.focused.remove(&id);
+                self.cut.insert(id);
                 newly_unfocused += 1;
             }
         }
@@ -401,6 +416,7 @@ impl DeathLog {
         if !self.focused.contains(&token) {
             self.events.push(FocusEvent::Focus { token, revolution: revolution as u32 });
             self.focused.insert(token);
+            self.cut.remove(&token);
         }
     }
 
@@ -420,12 +436,30 @@ impl DeathLog {
                 FocusEvent::Focus { token, .. } => {
                     focused.insert(token);
                 }
-                FocusEvent::Unfocus { token, .. } => {
+                FocusEvent::Unfocus { token, .. } | FocusEvent::Cut { token, .. } => {
                     focused.remove(&token);
                 }
             }
         }
         focused
+    }
+
+    /// Множество токенов, снятых срезом по весу и не возвращённых позже
+    /// событием `Focus`.
+    pub fn replay_cut(events: &[FocusEvent]) -> HashSet<TokenId> {
+        let mut cut = HashSet::new();
+        for &event in events {
+            match event {
+                FocusEvent::Cut { token, .. } => {
+                    cut.insert(token);
+                }
+                FocusEvent::Focus { token, .. } => {
+                    cut.remove(&token);
+                }
+                FocusEvent::Unfocus { .. } => {}
+            }
+        }
+        cut
     }
 }
 
@@ -456,6 +490,7 @@ pub(crate) fn encode_event(event: FocusEvent) -> (u8, u32, u32) {
     match event {
         FocusEvent::Focus { token, revolution } => (0, token, revolution),
         FocusEvent::Unfocus { token, revolution } => (1, token, revolution),
+        FocusEvent::Cut { token, revolution } => (2, token, revolution),
     }
 }
 
@@ -464,6 +499,7 @@ pub(crate) fn decode_event(raw: (u8, u32, u32)) -> FocusEvent {
     match kind {
         0 => FocusEvent::Focus { token, revolution },
         1 => FocusEvent::Unfocus { token, revolution },
+        2 => FocusEvent::Cut { token, revolution },
         other => panic!("неизвестный тип записи лога фокуса: {other} (повреждённый файл?)"),
     }
 }
@@ -501,7 +537,7 @@ pub fn load(path: &Path) -> Result<DeathLog, DeathLoadError> {
     }
 
     let focused = DeathLog::replay(&events);
-    Ok(DeathLog { events, focused })
+    Ok(DeathLog::from_parts(events, focused))
 }
 
 #[cfg(test)]
@@ -598,6 +634,42 @@ mod tests {
         assert!(outcome.borderline_count > 0, "должны быть пограничные (достижимые не-корни) на таком тексте");
         let expected = ((outcome.borderline_count as f64) * WEIGHT_CUT_QUANTILE).round() as usize;
         assert_eq!(outcome.cut_count, expected, "срез обязан снять ровно квантиль 25% (с округлением)");
+    }
+
+    #[test]
+    fn weight_cut_is_final_until_token_is_touched_directly() {
+        let mut wheel = WheelState::new();
+        let text = b"the cat sat on the mat, the cat sat on the mat, the cat ran to the mat, \
+                     the dog sat on the log, the dog sat on the log, the dog ran to the log, \
+                     a bird flew over the tree, a bird flew over the tree, a bird sang in the tree";
+        wheel.turn(text, 2, TieBreak::BirthOrder);
+        let mut log = DeathLog::new();
+        log.mark(&wheel);
+        let outcome = log.weight_cut(&wheel);
+        assert!(outcome.cut_count > 0);
+        let cut: Vec<TokenId> = log
+            .events()
+            .iter()
+            .filter_map(|e| if let FocusEvent::Cut { token, .. } = e { Some(*token) } else { None })
+            .collect();
+        assert_eq!(cut.len(), outcome.cut_count);
+
+        // Повторный mark без нового касания не возвращает срезанные
+        log.mark(&wheel);
+        for &id in &cut {
+            assert!(!log.is_focused(id), "срезанный токен {id} вернулся через mark");
+        }
+        // Состояние переживает перезапуск: вид выводится из лога
+        let reloaded = DeathLog::from_parts(log.events().to_vec(), DeathLog::replay(log.events()));
+        let mut reloaded = reloaded;
+        reloaded.mark(&wheel);
+        for &id in &cut {
+            assert!(!reloaded.is_focused(id), "срезанный токен {id} вернулся после перезагрузки");
+        }
+        // Прямое касание возвращает: ручной Focus (воскрешение = более поздний Focus)
+        log.focus(cut[0], wheel.revolution as u64);
+        assert!(log.is_focused(cut[0]));
+        assert_eq!(DeathLog::replay(log.events()), *log.focused_set());
     }
 
     #[test]

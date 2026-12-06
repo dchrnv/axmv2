@@ -97,11 +97,7 @@ impl WheelState {
 
         let mut ids = std::mem::take(&mut self.sequence.ids);
         ids.reserve(chunk.len());
-        for &b in chunk {
-            let id = self.store.intern(0, &[b as u32]);
-            self.store.touch(id);
-            ids.push(id);
-        }
+        ids.extend(crate::read_units_and_touch(&mut self.store, chunk));
 
         let seq = Sequence::from_ids(&self.store, ids);
         let out = merge::run(&mut self.store, seq, threshold, tie_break);
@@ -153,8 +149,14 @@ impl WheelState {
     /// 64 КБ). Возвращает число оборотов (для сверки с калибровкой плана
     /// — ~44 на bhagavad_gita.txt).
     pub fn run_corpus(&mut self, bytes: &[u8], threshold: u64, tie_break: TieBreak) -> u32 {
-        for chunk in bytes.chunks(REVOLUTION_CHUNK_BYTES) {
+        // Порции режутся по границе символа UTF-8, чтобы буква не оказалась
+        // разорванной между оборотами (`turn` считает порцию законченной).
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let n = crate::utf8::safe_split_len(rest, REVOLUTION_CHUNK_BYTES).max(1);
+            let (chunk, tail) = rest.split_at(n);
             self.turn(chunk, threshold, tie_break);
+            rest = tail;
         }
         self.revolution
     }
@@ -169,6 +171,23 @@ impl Default for WheelState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_corpus_does_not_split_a_character_between_turns() {
+        // 'я' занимает 2 байта: порция в 64 КБ упала бы на середину буквы
+        let mut text = String::new();
+        while text.len() < REVOLUTION_CHUNK_BYTES + 100 {
+            text.push('я');
+        }
+        let mut wheel = WheelState::new();
+        wheel.run_corpus(text.as_bytes(), 2, TieBreak::BirthOrder);
+        for id in 256..wheel.store.len() as TokenId {
+            assert!(
+                std::str::from_utf8(&wheel.store.bytes_of(id)).is_ok(),
+                "токен id={id} содержит разорванную букву"
+            );
+        }
+    }
 
     #[test]
     fn revolution_count_matches_chunking() {

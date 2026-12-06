@@ -11,12 +11,60 @@
 //!    обеспечивая эквивалентность каноническому жадному лево-ассоциативному разбору за O(N).
 
 use crate::store::{Store, TokenId};
+use crate::utf8::Utf8Assembler;
 use std::collections::HashSet;
 
 pub struct StreamingRecognizer<'a> {
     store: &'a Store,
     stack: Vec<TokenId>,
     focused: Option<&'a HashSet<TokenId>>,
+    /// Недособранный символ UTF-8 между вызовами `feed_bytes`.
+    asm: Utf8Assembler,
+}
+
+/// Каскадная редукция вершины стека до сходимости влево.
+fn reduce_stack(store: &Store, focused: Option<&HashSet<TokenId>>, stack: &mut Vec<TokenId>) {
+    loop {
+        let len = stack.len();
+        if len < 2 {
+            break;
+        }
+        let a = stack[len - 2];
+        let b = stack[len - 1];
+        let level = store.level_of(a).max(store.level_of(b)) + 1;
+        if let Some(composite_id) = store.lookup(level, &[a, b]) {
+            let usable = focused.is_none_or(|f| f.contains(&composite_id));
+            if usable {
+                stack.pop();
+                stack.pop();
+                stack.push(composite_id);
+                continue;
+            }
+        }
+        break;
+    }
+}
+
+/// Подать готовую единицу (байт или цельный символ). Символ, которого нет
+/// в сторе (или который вне фокуса), подаётся отдельными байтами.
+fn push_unit(store: &Store, focused: Option<&HashSet<TokenId>>, stack: &mut Vec<TokenId>, unit: &[u8]) {
+    if unit.len() > 1 {
+        let mut children = [0u32; 4];
+        for (i, &b) in unit.iter().enumerate() {
+            children[i] = b as u32;
+        }
+        if let Some(id) = store.lookup(1, &children[..unit.len()]) {
+            if focused.is_none_or(|f| f.contains(&id)) {
+                stack.push(id);
+                reduce_stack(store, focused, stack);
+                return;
+            }
+        }
+    }
+    for &b in unit {
+        stack.push(b as TokenId);
+        reduce_stack(store, focused, stack);
+    }
 }
 
 impl<'a> StreamingRecognizer<'a> {
@@ -25,6 +73,7 @@ impl<'a> StreamingRecognizer<'a> {
             store,
             stack: Vec::new(),
             focused: None,
+            asm: Utf8Assembler::new(),
         }
     }
 
@@ -33,13 +82,15 @@ impl<'a> StreamingRecognizer<'a> {
             store,
             stack: Vec::new(),
             focused: Some(focused),
+            asm: Utf8Assembler::new(),
         }
     }
 
     /// Подать один токен в распознаватель и выполнить каскадную редукцию на стеке.
+    /// Не смешивать с `feed_bytes` внутри недособранного символа.
     pub fn feed_token(&mut self, token: TokenId) {
         self.stack.push(token);
-        self.reduce();
+        reduce_stack(self.store, self.focused, &mut self.stack);
     }
 
     /// Подать срез токенов в распознаватель.
@@ -49,35 +100,24 @@ impl<'a> StreamingRecognizer<'a> {
         }
     }
 
-    /// Подать срез байт в распознаватель (каждый байт транслируется в токен уровня 0).
+    /// Подать срез байт в распознаватель. Байты собираются в цельные символы
+    /// UTF-8; символ, разорванный границей среза, достраивается следующим
+    /// вызовом, поэтому результат не зависит от нарезки потока на куски.
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
+        let Self { store, stack, focused, asm } = self;
+        let store: &Store = store;
+        let focused = *focused;
         for &b in bytes {
-            let token_id = b as TokenId;
-            self.feed_token(token_id);
+            asm.push(b, &mut |unit: &[u8]| push_unit(store, focused, stack, unit));
         }
     }
 
-    /// Каскадная редукция вершины стека до сходимости влево.
-    fn reduce(&mut self) {
-        loop {
-            let len = self.stack.len();
-            if len < 2 {
-                break;
-            }
-            let a = self.stack[len - 2];
-            let b = self.stack[len - 1];
-            let level = self.store.level_of(a).max(self.store.level_of(b)) + 1;
-            if let Some(composite_id) = self.store.lookup(level, &[a, b]) {
-                let usable = self.focused.is_none_or(|f| f.contains(&composite_id));
-                if usable {
-                    self.stack.pop();
-                    self.stack.pop();
-                    self.stack.push(composite_id);
-                    continue;
-                }
-            }
-            break;
-        }
+    /// Отдать недособранные байты как одиночные (конец потока).
+    fn flush_pending(&mut self) {
+        let Self { store, stack, focused, asm } = self;
+        let store: &Store = store;
+        let focused = *focused;
+        asm.flush(&mut |unit: &[u8]| push_unit(store, focused, stack, unit));
     }
 
     /// Текущий срез токенов в стеке.
@@ -94,18 +134,22 @@ impl<'a> StreamingRecognizer<'a> {
         self.stack.is_empty()
     }
 
-    /// Очистить стек.
+    /// Очистить стек и недособранный символ.
     pub fn clear(&mut self) {
         self.stack.clear();
+        self.asm = Utf8Assembler::new();
     }
 
-    /// Забрать накопленные токены, очистив внутренний стек.
+    /// Забрать накопленные токены, очистив внутренний стек. Недособранный
+    /// символ остаётся в сборщике и достраивается следующим `feed_bytes`.
     pub fn drain(&mut self) -> Vec<TokenId> {
         std::mem::take(&mut self.stack)
     }
 
     /// Завершить поток и вернуть итоговую последовательность токенов.
-    pub fn finish(self) -> Vec<TokenId> {
+    /// Оборванный на конце потока символ выходит одиночными байтами.
+    pub fn finish(mut self) -> Vec<TokenId> {
+        self.flush_pending();
         self.stack
     }
 
@@ -211,6 +255,47 @@ mod tests {
         focused.insert(abc);
         let tokens_full = StreamingRecognizer::recognize_focused(&store, b"abc", Some(&focused));
         assert_eq!(tokens_full, vec![abc]);
+    }
+
+    #[test]
+    fn cyrillic_tokens_never_split_a_character_and_chunking_is_invariant() {
+        let mut wheel = WheelState::new();
+        let text = "привет мир. привет мир. привет, мир! привет мир. ".repeat(4);
+        wheel.turn(text.as_bytes(), 2, TieBreak::BirthOrder);
+        let store = &wheel.store;
+
+        let mut composites = 0;
+        for id in 256..store.len() as TokenId {
+            let bytes = store.bytes_of(id);
+            assert!(
+                std::str::from_utf8(&bytes).is_ok(),
+                "токен id={id} содержит разрезанную букву: {bytes:?}"
+            );
+            composites += 1;
+        }
+        assert!(composites > 10, "тест бессмыслен без составных токенов");
+
+        let input = text.as_bytes();
+        let canonical = StreamingRecognizer::recognize(store, input);
+        for step in [1usize, 2, 3, 5] {
+            let mut rec = StreamingRecognizer::new(store);
+            for chunk in input.chunks(step) {
+                rec.feed_bytes(chunk);
+            }
+            assert_eq!(rec.finish(), canonical, "нарезка по {step} байт даёт другой результат");
+        }
+        // Последовательность раскрывается ровно в поданные байты
+        let expanded: Vec<u8> = canonical.iter().flat_map(|&id| store.bytes_of(id)).collect();
+        assert_eq!(expanded, input);
+    }
+
+    #[test]
+    fn truncated_character_at_stream_end_comes_out_as_bytes() {
+        let mut store = Store::new();
+        store.init_factory();
+        // "я" = D1 8F; подаём только лидирующий байт
+        let tokens = StreamingRecognizer::recognize(&store, &[b'a', 0xD1]);
+        assert_eq!(tokens, vec![b'a' as TokenId, 0xD1 as TokenId]);
     }
 
     #[test]

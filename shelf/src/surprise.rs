@@ -30,12 +30,13 @@
 
 use crate::merge::{self, Sequence, TieBreak};
 use crate::store::{Store, TokenId};
-use crate::{read_and_touch, BIRTH_THRESHOLD};
+use crate::{read_units_and_touch, BIRTH_THRESHOLD};
 use std::collections::HashSet;
 
 use crate::recognizer::StreamingRecognizer;
 
 /// Свернуть вход, используя ТОЛЬКО уже существующие в сторе составы через StreamingRecognizer.
+#[cfg(test)]
 fn recognize_focused(store: &Store, ids: &[TokenId], focused: Option<&HashSet<TokenId>>) -> Vec<TokenId> {
     let mut rec = match focused {
         Some(f) => StreamingRecognizer::with_focus(store, f),
@@ -60,15 +61,7 @@ pub fn s_static_focused(store: &Store, input: &[u8], focused: Option<&HashSet<To
     if input.is_empty() {
         return 1.0;
     }
-    let ids: Vec<TokenId> = input
-        .iter()
-        .map(|&b| {
-            store
-                .lookup(0, &[b as u32])
-                .expect("байт-уровень фабрики обязан покрывать все 256 значений")
-        })
-        .collect();
-    let out = recognize_focused(store, &ids, focused);
+    let out = StreamingRecognizer::recognize_focused(store, input, focused);
     let vocab_size = store.len();
     if vocab_size <= 1 || out.is_empty() {
         return 1.0;
@@ -84,15 +77,7 @@ pub fn s_static_focused(store: &Store, input: &[u8], focused: Option<&HashSet<To
 /// Длина свёртки (число токенов после распознавания) — G-B2 сравнивает
 /// её до/после среза смерти напрямую, не через S-static.
 pub fn recognized_length(store: &Store, input: &[u8], focused: Option<&HashSet<TokenId>>) -> usize {
-    let ids: Vec<TokenId> = input
-        .iter()
-        .map(|&b| {
-            store
-                .lookup(0, &[b as u32])
-                .expect("байт-уровень фабрики обязан покрывать все 256 значений")
-        })
-        .collect();
-    recognize_focused(store, &ids, focused).len()
+    StreamingRecognizer::recognize_focused(store, input, focused).len()
 }
 
 /// S-growth: биты словарного прироста на клоне `store`, прогнанном
@@ -101,7 +86,7 @@ pub fn recognized_length(store: &Store, input: &[u8], focused: Option<&HashSet<T
 pub fn s_growth(store: &Store, input: &[u8], threshold: u64, tie_break: TieBreak) -> f64 {
     let mut probe = store.clone();
     let vocab_before = probe.len();
-    let ids = read_and_touch(&mut probe, input);
+    let ids = read_units_and_touch(&mut probe, input);
     let seq = Sequence::from_ids(&probe, ids);
     let _ = merge::run(&mut probe, seq, threshold, tie_break);
     let vocab_after = probe.len();

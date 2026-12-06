@@ -39,6 +39,7 @@ pub mod wheel;
 pub mod port;
 pub mod recall;
 pub mod recognizer;
+pub mod utf8;
 
 pub use death::{DeathLog, FocusConcept, FocusEvent, FocusSet, MarkOutcome, WeightCutOutcome};
 pub use engine::{
@@ -72,6 +73,36 @@ pub fn read_and_touch(store: &mut Store, corpus_bytes: &[u8]) -> Vec<TokenId> {
             id
         })
         .collect()
+}
+
+/// Превратить одну единицу (байт или цельный символ UTF-8) в токен, при
+/// необходимости рождая его. Байт даёт фабричный токен уровня 0, символ из
+/// 2-4 байт даёт токен уровня 1 из его байтов.
+pub(crate) fn intern_unit(store: &mut Store, unit: &[u8]) -> TokenId {
+    if unit.len() == 1 {
+        store.intern(0, &[unit[0] as u32])
+    } else {
+        let mut children = [0u32; 4];
+        for (i, &b) in unit.iter().enumerate() {
+            children[i] = b as u32;
+        }
+        store.intern(1, &children[..unit.len()])
+    }
+}
+
+/// Как `read_and_touch`, но символы UTF-8 входят в последовательность
+/// цельными единицами (2/3/4 байта), а байты вне кодировки остаются
+/// одиночными байтами. Конец среза считается концом потока: оборванный
+/// символ на краю выходит байтами. Вызывающий, который режет поток на
+/// порции сам, режет по `utf8::safe_split_len`.
+pub fn read_units_and_touch(store: &mut Store, bytes: &[u8]) -> Vec<TokenId> {
+    let mut out = Vec::with_capacity(bytes.len());
+    utf8::for_each_unit(bytes, |unit| {
+        let id = intern_unit(store, unit);
+        store.touch(id);
+        out.push(id);
+    });
+    out
 }
 
 #[cfg(test)]

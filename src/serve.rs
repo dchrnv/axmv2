@@ -7,26 +7,31 @@
 //! не делает: не слушает сеть; не стирает и не подменяет память; не отвечает страницам чужих сайтов;
 //! при замене: адреса и поля ответов держат внешние программы: их можно добавлять, но не менять.
 //!
+//! Память лежит на диске, поднимается то, о чём спросили; в тишине служба
+//! отпускает поднятое и спит до следующего запроса.
+//!
 //! Спрашивать могут многие сразу. Пишет один: пока файл читается, вопросы ждут.
 //! Принятое сразу попадает в журнал, снимок пишется после паузы, и вопросам
 //! он почти не мешает.
 
-use crate::{api, disk::Disk, kinds, memory::{Error, Memory}, terminal};
+use crate::{api, disk::{give_back, Disk}, kinds, memory::{Error, Memory}, terminal};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst}, Mutex, RwLock};
+use std::sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst}, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 7117;
 /// Столько ждём тишины, прежде чем писать снимок.
 const QUIET: Duration = Duration::from_secs(3);
+/// После такой тишины память засыпает: поднятое с диска отпускается.
+const FOCUS: Duration = Duration::from_secs(60);
 /// Больше стольких запросов сразу не берём.
 const CROWD: usize = 64;
 const BODY: usize = 1 << 28;
 const HEAD: u64 = 16 * 1024;
 
-pub struct Service { disk: RwLock<Disk>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize }
+pub struct Service { disk: RwLock<Disk>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize, asked: AtomicU64, bell: (Mutex<()>, Condvar), focus: Duration }
 
 struct Ask { method: String, path: String, query: Vec<(String, String)>, body: Vec<u8> }
 struct Reply { code: u16, kind: &'static str, body: Vec<u8> }
@@ -39,8 +44,10 @@ impl Service {
         let dir = disk.dir().canonicalize().unwrap_or_else(|_| disk.dir().into());
         // Досчитанное из журнала ещё не в снимке.
         let dirty = AtomicU64::new((disk.replayed > 0) as u64);
-        Service { disk: RwLock::new(disk), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0) }
+        Service { disk: RwLock::new(disk), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0), asked: AtomicU64::new(0), bell: (Mutex::new(()), Condvar::new()), focus: FOCUS }
     }
+    /// Сколько тишины до сна.
+    pub fn focus(mut self, t: Duration) -> Self { self.focus = t; self }
     /// Работать, пока не попросят остановиться.
     pub fn run(&self, door: TcpListener) -> Result<(), Error> {
         let at = door.local_addr()?;
@@ -48,16 +55,18 @@ impl Service {
         std::thread::scope(|s| {
             s.spawn(|| self.keep());
             for c in door.incoming() {
-                if self.stop.load(SeqCst) { break }
+                if self.stop.load(SeqCst) { self.ring(); break }
                 let Ok(mut c) = c else { std::thread::sleep(Duration::from_millis(20)); continue };
                 if self.busy.fetch_add(1, SeqCst) >= CROWD {
                     self.busy.fetch_sub(1, SeqCst);
                     let _ = send(&mut c, fail(503, "слишком много запросов сразу"));
                     continue;
                 }
+                self.ring();
                 s.spawn(move || {
                     self.talk(&mut c);
                     self.busy.fetch_sub(1, SeqCst);
+                    self.ring();
                     // Разбудить дверь, чтобы она увидела просьбу остановиться.
                     if self.stop.load(SeqCst) { let _ = TcpStream::connect(at); }
                 });
@@ -66,17 +75,38 @@ impl Service {
         let _ = std::fs::remove_file(self.dir.join("service"));
         self.save()
     }
-    /// Снимок после паузы: не на каждый файл, а когда поток файлов стих.
+    /// Работа в тишине: снимок после паузы, черновики системе, потом сон.
+    /// Спящая служба не просыпается сама: её будит запрос.
     fn keep(&self) {
         let (mut seen, mut since) = (0, Instant::now());
+        let (mut tidy, mut asleep) = (true, false);
+        let mut asked = self.asked.load(SeqCst);
         while !self.stop.load(SeqCst) {
-            std::thread::sleep(Duration::from_millis(100));
             let d = self.dirty.load(SeqCst);
-            if d != seen { seen = d; since = Instant::now() }
-            if d != self.saved.load(SeqCst) && since.elapsed() >= QUIET {
-                if let Err(e) = self.save() { eprintln!("снимок не записан: {e}"); since = Instant::now() }
+            let n = self.asked.load(SeqCst);
+            if d != seen || n != asked || self.busy.load(SeqCst) > 0 { (seen, asked, tidy, asleep) = (d, n, false, false); since = Instant::now() }
+            let quiet = since.elapsed();
+            if d != self.saved.load(SeqCst) && quiet >= QUIET {
+                match self.save() { Ok(()) => tidy = true, Err(e) => { eprintln!("снимок не записан: {e}"); since = Instant::now() } }
+            } else if !tidy && quiet >= QUIET {
+                give_back();
+                tidy = true;
+            } else if !asleep && quiet >= self.focus && d == self.saved.load(SeqCst) {
+                if let (Ok(_one), Ok(mut disk)) = (self.writer.lock(), self.disk.write()) {
+                    // Пока брали замки, могли принять новое.
+                    if self.dirty.load(SeqCst) == self.saved.load(SeqCst) && disk.settled() { if let Err(e) = disk.rest() { eprintln!("сон не удался: {e}") } }
+                }
+                asleep = true;
             }
+            let Ok(bell) = self.bell.0.lock() else { return };
+            if self.asked.load(SeqCst) != asked || self.stop.load(SeqCst) { continue }
+            if asleep { drop(self.bell.1.wait(bell)) } else { drop(self.bell.1.wait_timeout(bell, Duration::from_millis(200))) }
         }
+    }
+    fn ring(&self) {
+        let _bell = self.bell.0.lock();
+        self.asked.fetch_add(1, SeqCst);
+        self.bell.1.notify_all();
     }
     fn save(&self) -> Result<(), Error> {
         let bad = |_| Error::Damaged("прежняя запись сорвалась");
@@ -108,7 +138,12 @@ impl Service {
                 let Ok(_one) = self.writer.lock() else { return lost(()) };
                 let mut d = match self.disk.write() { Ok(d) => d, Err(e) => return lost(e) };
                 match d.ingest(name, &a.body, kind) {
-                    Ok(r) => { if !r.again { self.dirty.fetch_add(1, SeqCst); } json(200, api::report(&r)) }
+                    Ok(r) => {
+                        if !r.again { self.dirty.fetch_add(1, SeqCst); }
+                        // Много принято подряд: отложить, не дожидаясь тишины.
+                        if let Err(e) = d.ease() { eprintln!("снимок не записан: {e}") }
+                        json(200, api::report(&r))
+                    }
                     Err(e @ (Error::Empty | Error::TooBig | Error::Full { .. })) => fail(400, &e.to_string()),
                     Err(e) => fail(500, &e.to_string()),
                 }
@@ -116,7 +151,7 @@ impl Service {
             "reread" => {
                 let Ok(one) = self.writer.lock() else { return lost(()) };
                 // Новая память строится рядом, прежняя пока отвечает.
-                let new = match self.disk.read() { Ok(d) => d.mem.reread(), Err(e) => return lost(e) };
+                let new = match self.disk.read() { Ok(d) => d.reread(), Err(e) => return lost(e) };
                 let n = match new { Ok(m) => { let n = m.pieces.len(); match self.disk.write() { Ok(mut d) => d.mem = m, Err(e) => return lost(e) } n } Err(e) => return fail(500, &e.to_string()) };
                 self.dirty.fetch_add(1, SeqCst);
                 drop(one);

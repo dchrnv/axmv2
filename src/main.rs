@@ -19,6 +19,7 @@ fn die(t: impl std::fmt::Display) -> ! { eprintln!("{t}"); std::process::exit(1)
 fn say(t: &str) { use std::io::Write; let _ = std::io::stdout().write_all(t.as_bytes()); }
 
 fn main() {
+    axmv2::disk::be_thrifty();
     let a: Vec<String> = std::env::args().skip(1).collect();
     // Справка памяти не касается.
     match a.first().map(|x| x.as_str()) {
@@ -85,13 +86,14 @@ fn local(dir: &str, cmd: &str, rest: &[String]) {
                     Ok(r) => println!("{f} ({}): знаков {}, частей {}, слов {}, связок {} ({:?})", kinds::title(d.mem.rules[d.mem.pieces[r.piece].rule as usize].kind), r.born[0], r.born[1], r.born[2], r.born[3], t.elapsed()),
                     Err(e) => { eprintln!("{f}: {e}"); bad = true }
                 }
+                if let Err(e) = d.ease() { die(e) }
             }
             if let Err(e) = d.checkpoint() { die(e) }
             if bad { std::process::exit(1) }
         }
         "reread" => {
             let t = Instant::now();
-            d.mem = d.mem.reread().unwrap_or_else(|e| die(e));
+            d.mem = d.reread().unwrap_or_else(|e| die(e));
             println!("перечитано кусков: {} ({:?})", d.mem.pieces.len(), t.elapsed());
             if let Err(e) = d.checkpoint() { die(e) }
         }

@@ -19,7 +19,7 @@ fn raw(at: SocketAddr, t: &[u8]) -> String {
 fn get(at: SocketAddr, p: &str) -> String { raw(at, format!("GET {p} HTTP/1.1\r\nHost: {at}\r\n\r\n").as_bytes()) }
 /// Поднять службу, спросить, остановить.
 fn with(dir: &PathBuf, f: impl FnOnce(SocketAddr, &Client)) {
-    let s = Service::new(Disk::open(dir).unwrap());
+    let s = Service::new(Disk::open(dir).unwrap()).focus(std::time::Duration::from_millis(300));
     let d = door(0).unwrap();
     let at = d.local_addr().unwrap();
     std::thread::scope(|sc| {
@@ -104,4 +104,23 @@ fn a_dead_service_leaves_nothing_broken() {
     assert!(Client::find(&dir).is_none());
     with(&dir, |at, _| assert!(get(at, "/").contains("\"pieces\":1")));
     assert_eq!(Disk::open(&dir).unwrap().replayed, 0);
+}
+
+#[test]
+fn it_sleeps_and_wakes_with_the_same_answers() {
+    let dir = folder("sleep");
+    with(&dir, |at, c| {
+        c.ask("read?name=a", TEXT.repeat(300).as_bytes()).unwrap();
+        let q = format!("/ask?q={}", wrap("мастер"));
+        let was = get(at, &q);
+        c.ask("save", &[]).unwrap();
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            assert_eq!(get(at, &q), was);
+        }
+        assert!(get(at, "/").contains("\"held\":0"));
+        // Принятое сразу после сна не теряется.
+        c.ask("read?name=b", format!("{TEXT} ещё раз").as_bytes()).unwrap();
+    });
+    assert_eq!(Disk::open(&dir).unwrap().mem.pieces.len(), 2);
 }

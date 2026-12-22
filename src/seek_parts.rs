@@ -15,7 +15,7 @@ use crate::store::Id;
 use std::collections::HashMap;
 
 /// Сколько раз часть стоит в разборах.
-pub type Stock = HashMap<Vec<Id>, u32>;
+type Stock = HashMap<Vec<Id>, u32>;
 
 #[derive(Clone, Default)]
 pub struct Parts {
@@ -33,33 +33,35 @@ pub const LONG: usize = 24;
 const GLUE_PAIR: f32 = 4.0;
 const GLUE: f32 = 12.0;
 
-impl Parts {
-    pub fn of(stock: &Stock, whole: bool, long: usize) -> Parts {
-        let t = stock.values().map(|&c| c as f32).sum::<f32>() + 1.0;
-        Parts { cost: stock.iter().map(|(k, &c)| (k.clone(), (t / (c as f32 + 0.5)).log2())).collect(), unknown: t.log2() + 4.0, whole, long }
-    }
+/// Цена части, стоявшей в разборах `n` раз из `total`, и цена незнакомой.
+pub fn price(total: u64, n: u32) -> f32 { ((total as f32 + 1.0) / (n as f32 + 0.5)).log2() }
+pub fn unknown(total: u64) -> f32 { (total as f32 + 1.0).log2() + 4.0 }
 
-    /// Самый дешёвый разбор.
-    pub fn split(&self, w: &[Id]) -> Vec<Vec<Id>> {
-        let n = w.len();
-        let mut best = vec![(f32::INFINITY, 0usize); n + 1];
-        best[0] = (0.0, 0);
-        for i in 0..n {
-            for j in i + 1..=(i + self.long).min(n) {
-                if j - i == n && n > 1 && !self.whole { continue }
-                let c = match self.cost.get(&w[i..j]) {
-                    Some(&c) => c,
-                    None if j == i + 1 => self.unknown,
-                    None => continue,
-                };
-                if best[i].0 + c < best[j].0 { best[j] = (best[i].0 + c, i) }
-            }
+/// Самый дешёвый разбор. Цену части называет `cost`: таблица или память.
+pub fn cheapest(w: &[Id], whole: bool, long: usize, unknown: f32, cost: impl Fn(&[Id]) -> Option<f32>) -> Vec<Vec<Id>> {
+    let n = w.len();
+    let mut best = vec![(f32::INFINITY, 0usize); n + 1];
+    best[0] = (0.0, 0);
+    for i in 0..n {
+        for j in i + 1..=(i + long).min(n) {
+            if j - i == n && n > 1 && !whole { continue }
+            let c = match cost(&w[i..j]) {
+                Some(c) => c,
+                None if j == i + 1 => unknown,
+                None => continue,
+            };
+            if best[i].0 + c < best[j].0 { best[j] = (best[i].0 + c, i) }
         }
-        let (mut out, mut j) = (vec![], n);
-        while j > 0 { let i = best[j].1; out.push(w[i..j].to_vec()); j = i }
-        out.reverse();
-        out
     }
+    let (mut out, mut j) = (vec![], n);
+    while j > 0 { let i = best[j].1; out.push(w[i..j].to_vec()); j = i }
+    out.reverse();
+    out
+}
+
+impl Parts {
+    /// Самый дешёвый разбор.
+    pub fn split(&self, w: &[Id]) -> Vec<Vec<Id>> { cheapest(w, self.whole, self.long, self.unknown, |q| self.cost.get(q).copied()) }
 
     /// Слово, которое легко складывается из других слов, это уже связка: её
     /// найдёт искалка повторов. Остаётся то, что держится прочнее.
@@ -75,7 +77,7 @@ impl Parts {
 
     /// `past`: опыт прежних разборов. Из него берётся только то, что в этих
     /// словах встречается, поэтому чужой язык учёбе не мешает.
-    pub fn learn(words: &[Vec<Id>], past: &Stock, whole: bool, long: usize) -> Parts {
+    pub fn learn(words: &[Vec<Id>], past: Option<&dyn Fn(&[Id]) -> Option<u32>>, whole: bool, long: usize) -> Parts {
         let mut row = vec![];
         for w in words { row.extend_from_slice(w); row.push(u32::MAX) }
         let mut freq: HashMap<Id, u32> = HashMap::new();
@@ -85,10 +87,10 @@ impl Parts {
         let mut busy = vec![false; row.len()];
         let found = seek(&Ask { row: &row, cost: &cost, weak: &|_| false, fresh: 0, max_len: long, min_gain: 0.0, all: true }, &mut busy);
         let mut base = Stock::new();
-        if !past.is_empty() {
+        if let Some(past) = past {
             for w in words {
                 for i in 0..w.len() { for j in i + 1..=(i + long).min(w.len()) {
-                    if let Some(&c) = past.get(&w[i..j]) { if !base.contains_key(&w[i..j]) { base.insert(w[i..j].to_vec(), c); } }
+                    if !base.contains_key(&w[i..j]) { if let Some(c) = past(&w[i..j]) { base.insert(w[i..j].to_vec(), c); } }
                 } }
             }
         }

@@ -90,7 +90,7 @@ impl Memory {
     }
     fn weigh(&self, w: Id) -> f64 { ((self.words as f64 + 1.0) / (self.count[w as usize] as f64 + 1.0)).log2() }
     /// Окончание: последняя часть, если слово делится.
-    fn ending(&self, w: Id) -> Option<Id> { self.split.get(&w).filter(|s| s.len() > 1).and_then(|s| s.last().copied()) }
+    fn ending(&self, w: Id) -> Option<Id> { self.split_of(w).filter(|s| s.len() > 1).and_then(|s| s.last().copied()) }
 
     /// Сходство соседей середины: ближние весят больше.
     fn alike(&self, a: impl Iterator<Item = usize>, b: impl Iterator<Item = usize>, ends: &HashMap<Id, f64>) -> f64 {
@@ -105,7 +105,7 @@ impl Memory {
     /// Насколько редко окончание: редкое совпало не случайно.
     fn endings(&self) -> HashMap<Id, f64> {
         let mut n: HashMap<Id, u64> = HashMap::new();
-        for &w in self.split.keys() { if let Some(e) = self.ending(w) { *n.entry(e).or_default() += self.count[w as usize] as u64 } }
+        for (w, _) in self.splits() { if let Some(e) = self.ending(w) { *n.entry(e).or_default() += self.count[w as usize] as u64 } }
         n.into_iter().map(|(e, c)| (e, ((self.words as f64 + 1.0) / (c as f64 + 1.0)).log2())).collect()
     }
     fn spread(&self, id: Id, cap: usize) -> Vec<usize> {

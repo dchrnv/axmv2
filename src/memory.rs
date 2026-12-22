@@ -2,18 +2,21 @@
 //! кто: собирает искалки и хранилище в одно целое;
 //! принимает: куски любых данных (`ingest`), вопросы (`ask`), слова (`read`);
 //! отдаёт: полки, связи, места в исходном тексте, меру нового, собранные слова;
-//! зовёт: assemble, kinds, seek_borders, seek_parts, seek_repeats, seek_signs, store;
+//! зовёт: array, assemble, kinds, seek_borders, seek_parts, seek_repeats, seek_signs, store;
 //! меняет: себя, и только при приёме куска; вопросы ничего не меняют;
 //! не делает: не пишет на диск; собранное не запоминает; ничего не удаляет;
 //! при замене: прочитанное обязано возвращаться байт в байт; проверка путём по корпусу.
 //!
 //! Ряд хранит прочитанное как номера вещей; из него кусок возвращается байт в
-//! байт. Всё, что можно вывести из ряда и тел, на диск не пишется.
+//! байт. Все большие массивы умеют лежать в файле снимка: память работает с ними
+//! на месте. После снимка новые места вещей лежат цепочкой, прежние записаны
+//! коротко, расстояниями; порядок обхода один и тот же.
 
+use crate::array::{Array, Bits};
 use crate::assemble::{self, holes};
 use crate::kinds;
 use crate::seek_borders;
-use crate::seek_parts::{Parts, Stock, LONG};
+use crate::seek_parts::{cheapest, price, unknown, Parts, LONG};
 use crate::seek_repeats::{seek, Ask};
 use crate::seek_signs::{self, SignRule};
 use crate::store::*;
@@ -21,6 +24,8 @@ use std::collections::{HashMap, HashSet};
 
 /// Окно искалки повторов, в звеньях ряда: столько нового берётся за раз и
 /// столько прошлого видно рядом с ним. Известные связки узнаются во всём ряду.
+/// Вещи ещё нет в таблице начал.
+const FREE: Id = NONE - 1;
 const WINDOW: usize = 2_000_000;
 /// Искалке границ хватает этой доли большого куска, в знаках.
 const SAMPLE: usize = 6_000_000;
@@ -68,21 +73,40 @@ impl std::fmt::Display for Error {
 #[derive(Clone)]
 pub struct Memory {
     pub store: Store,
-    pub row: Vec<Id>,
-    pub busy: Vec<bool>,
+    pub row: Array<Id>,
+    /// Место уже занято известной связкой.
+    pub(crate) busy: Bits,
     pub pieces: Vec<Piece>,
     pub rules: Vec<Rule>,
-    pub split: HashMap<Id, Vec<Id>>,
-    pub count: Vec<u32>,
+    /// Разбор слова: место в `split_body`, где лежат его части; перед ними их
+    /// число. Ноль значит, что разбора нет.
+    pub(crate) split_at: Array<u32>,
+    pub(crate) split_body: Array<Id>,
+    pub count: Array<u32>,
+    /// Сколько раз вещь сама стоит в ряду.
+    pub(crate) places: Array<u32>,
+    /// Места вещей до `sealed`: от поздних к ранним, первое числом, дальше
+    /// расстояния. Одно место занимает один-два байта вместо четырёх.
+    pub(crate) sealed: u32,
+    pub(crate) post_end: Array<u64>,
+    pub(crate) post: Array<u8>,
+    /// Места после `sealed`: цепочка от последнего к предыдущему.
     last: Vec<u32>,
     back: Vec<u32>,
     pub words: u32,
-    parts: Parts,
-    stock: Stock,
-    dense: Stock,
-    dense_model: Parts,
-    family: HashMap<Id, Vec<Id>>,
-    by_head: HashMap<[Id; 3], Vec<Id>>,
+    /// В скольких разборах стоит часть, и сумма по всем частям.
+    pub uses: Array<u32>,
+    pub(crate) used: u64,
+    /// Сколько раз слово стоит в сплошном письме, и сумма.
+    pub(crate) dense: Array<u32>,
+    pub(crate) densed: u64,
+    /// Родня: первое слово основы и следующее слово той же основы.
+    pub(crate) kin_head: Array<Id>,
+    pub(crate) kin_next: Array<Id>,
+    /// Связки по трём первым звеньям.
+    pub(crate) head_tab: Array<Id>,
+    pub(crate) head_next: Array<Id>,
+    pub(crate) heads: u32,
     pub twin: HashMap<Id, Vec<Id>>,
     pub limit: usize,
 }
@@ -93,6 +117,8 @@ pub struct Unit { pub bytes: Vec<u8>, pub id: Option<Id>, pub edge: bool }
 pub struct Variant { pub bytes: Vec<u8>, pub head: Vec<u8>, pub tail: Vec<u8>, pub like: Vec<u8>, pub score: f32 }
 pub struct Place { pub piece: usize, pub at: u32, pub from: u32, pub to: u32, pub score: f64 }
 
+/// Хэш нескольких кусков, как если бы они лежали подряд.
+pub fn fnv_of(parts: &[&[u8]]) -> u64 { parts.iter().flat_map(|p| p.iter()).fold(0xcbf29ce484222325, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3)) }
 pub fn fnv(b: &[u8]) -> u64 { b.iter().fold(0xcbf29ce484222325, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3)) }
 
 impl Default for Memory { fn default() -> Self { Self::new() } }
@@ -117,9 +143,12 @@ impl<'a> Table<'a> {
 impl Memory {
     pub fn new() -> Self {
         Memory {
-            store: Store::new(), row: vec![], busy: vec![], pieces: vec![], rules: vec![], split: HashMap::new(),
-            count: vec![0; 256], last: vec![NONE; 256], back: vec![], words: 0, parts: Parts::default(), stock: Stock::new(), dense: Stock::new(), dense_model: Parts::default(),
-            family: HashMap::new(), by_head: HashMap::new(), twin: HashMap::new(), limit: usize::MAX,
+            store: Store::new(), row: Array::default(), busy: Bits::default(), pieces: vec![], rules: vec![],
+            split_at: vec![0; 256].into(), split_body: Array::default(), count: vec![0; 256].into(), places: vec![0; 256].into(),
+            sealed: 0, post_end: Array::default(), post: Array::default(), last: vec![], back: vec![], words: 0,
+            uses: vec![0; 256].into(), used: 0, dense: vec![0; 256].into(), densed: 0,
+            kin_head: Array::default(), kin_next: Array::default(), head_tab: vec![NONE; 1 << 10].into(), head_next: vec![FREE; 256].into(), heads: 0,
+            twin: HashMap::new(), limit: usize::MAX,
         }
     }
 
@@ -144,65 +173,64 @@ impl Memory {
         let before = self.store.len();
         // Полка знаков.
         let sr = seek_signs::learn(bytes);
-        let mut signs = Vec::with_capacity(bytes.len());
         let mut tmp: Vec<Id> = vec![];
         let kind = kind.unwrap_or_else(|| kinds::detect(bytes));
+        // Первый проход: знаки, их счёт и начало для искалки границ.
+        let mut first: Vec<Id> = vec![];
+        let mut met: Vec<u32> = vec![];
+        let mut total = 0usize;
         seek_signs::cut(bytes, &sr, kind == kinds::JSON, |u| {
             tmp.clear();
             tmp.extend(u.iter().map(|&b| b as Id));
-            signs.push(self.store.intern(&tmp, SIGN).0);
+            let id = self.store.intern(&tmp, SIGN).0;
+            if met.len() <= id as usize { met.resize(self.store.len(), 0) }
+            met[id as usize] += 1;
+            total += 1;
+            if first.len() < SAMPLE || kind == kinds::DENSE { first.push(id) }
         });
         // Границы и слова.
-        let ri = self.choose_rule(sr, &signs, kind);
-        let edges: HashSet<Id> = self.rules[ri].edges.iter().copied().collect();
+        let ri = self.choose_rule(sr, &first, &met, total, kind);
+        let mut edge = vec![false; self.store.len()];
+        self.rules[ri].edges.iter().for_each(|&e| edge[e as usize] = true);
+        let bare = self.rules[ri].edges.is_empty();
         let start = self.row.len();
         // Сплошное письмо сначала режется на слова: пробелов в нём нет.
         let dense = (kind == kinds::DENSE).then(|| {
-            let mut runs: Vec<Vec<Id>> = signs.split(|s| edges.contains(s)).filter(|r| !r.is_empty()).map(|r| r.to_vec()).collect();
+            let mut runs: Vec<Vec<Id>> = first.split(|&s| edge[s as usize]).filter(|r| !r.is_empty()).map(|r| r.to_vec()).collect();
             runs.sort();
             runs.dedup();
-            Parts::learn(&runs, &self.dense, true, DENSE_LONG)
+            let past = |q: &[Id]| self.met(&self.dense, q);
+            Parts::learn(&runs, (self.densed > 0).then_some(&past as &dyn Fn(&[Id]) -> Option<u32>), true, DENSE_LONG)
         });
-        let mut i = 0;
-        while i < signs.len() {
-            let mut j = i + 1;
-            if edges.is_empty() {
-                let (id, _) = self.store.intern(&signs[i..j], SIGN);
-                self.push(id);
-            } else if edges.contains(&signs[i]) {
-                while j < signs.len() && signs[j] == signs[i] { j += 1 }
-                let (id, _) = self.store.intern(&signs[i..j], GAP);
-                self.push(id);
-            } else {
-                while j < signs.len() && !edges.contains(&signs[j]) { j += 1 }
-                match &dense {
-                    Some(m) => for w in m.split(&signs[i..j]) {
-                        let (id, _) = self.store.intern(&w, WORD);
-                        self.push(id);
-                        *self.dense.entry(w).or_default() += 1;
-                    },
-                    None => { let (id, _) = self.store.intern(&signs[i..j], WORD); self.push(id) }
-                }
-            }
-            i = j;
-        }
-        if dense.is_some() { self.dense_model = Parts::of(&self.dense, true, DENSE_LONG) }
-        drop(signs);
+        drop((first, met));
+        // Второй проход: знаки складываются в слова и промежутки.
+        let mut run: Vec<Id> = vec![];
+        seek_signs::cut(bytes, &sr, kind == kinds::JSON, |u| {
+            tmp.clear();
+            tmp.extend(u.iter().map(|&b| b as Id));
+            let s = if let [b] = tmp[..] { b } else { self.store.find(&tmp).expect("знак известен") };
+            if bare { self.push(s); return }
+            // Промежуток это повтор одного граничного знака.
+            let goes_on = match run.last() { None => true, Some(&l) => if edge[l as usize] { l == s } else { !edge[s as usize] } };
+            if !goes_on { self.settle(&run, &edge, &dense); run.clear() }
+            run.push(s);
+        });
+        if !run.is_empty() { self.settle(&run, &edge, &dense) }
         self.push(NONE);
         let end = self.row.len() - 1;
-        self.words = self.row.iter().filter(|&&x| self.is_word(x)).count() as u32;
+        self.words = self.count_words();
 
         // Две искалки независимы и работают одновременно. Искалка повторов идёт
         // по новому окнами, поэтому её цена зависит от куска, а не от всей памяти.
         let types = self.types();
-        let words = !edges.is_empty() && dense.is_none();
+        let words = !bare && dense.is_none();
         let (class, fresh) = if words { self.class(start, end, ri, CLASS) } else { (vec![], 0) };
         self.rules[ri].debt += fresh;
         let relearn = words && fresh > 0 && self.rules[ri].debt as usize * 10 >= class.len();
         if relearn {
             self.rules[ri].debt = 0;
             // Прежний разбор этих слов не должен голосовать сам за себя.
-            for w in &class { if let Some(old) = self.split.remove(w) { self.count_split(&old, false) } }
+            for &w in &class { self.drop_split(w) }
         }
         let mut a = start;
         let mut parts = None;
@@ -210,11 +238,12 @@ impl Memory {
             let b = (a + WINDOW).min(end);
             self.mark_known(a, b);
             let lo = a.saturating_sub(WINDOW);
-            let mut busy = self.busy[lo..b].to_vec();
+            let mut busy: Vec<bool> = (lo..b).map(|i| self.busy.get(i)).collect();
             let this = &*self;
             let run_parts = || (relearn && a == start).then(|| {
                 let ws: Vec<Vec<Id>> = class.iter().map(|&w| this.signs_of(w)).collect();
-                Parts::learn(&ws, &this.stock, false, LONG)
+                let past = |q: &[Id]| this.met(&this.uses, q);
+                Parts::learn(&ws, (this.used > 0).then_some(&past as &dyn Fn(&[Id]) -> Option<u32>), false, LONG)
             });
             let mut run_phrases = || {
                 let row = &this.row[lo..b];
@@ -228,11 +257,11 @@ impl Memory {
             #[cfg(target_arch = "wasm32")]
             let (p, phrases) = (run_parts(), run_phrases());
             parts = parts.or(p);
-            self.busy[lo..b].copy_from_slice(&busy);
+            for (i, &x) in (lo..b).zip(&busy) { if x != self.busy.get(i) { self.busy.set(i, x) } }
             for f in &phrases {
                 let a = lo + f.at[0] as usize;
                 let body = self.row[a..a + f.len as usize].to_vec();
-                let shelf = if body.iter().all(|&x| self.store.on(x, SIGN)) && edges.is_empty() { WORD } else { PHRASE };
+                let shelf = if body.iter().all(|&x| self.store.on(x, SIGN)) && bare { WORD } else { PHRASE };
                 let (id, _) = self.store.intern(&body, shelf);
                 self.grow_counts();
                 if shelf == PHRASE || self.count[id as usize] == 0 { self.count[id as usize] += f.at.len() as u32 }
@@ -240,11 +269,7 @@ impl Memory {
             }
             a = b;
         }
-        if words {
-            if let Some(p) = parts { self.parts = p }
-            self.split_words(&class);
-            self.parts = Parts::of(&self.stock, false, LONG);
-        }
+        if words { self.split_words(&class, parts.as_ref()) }
         if kind != kinds::SELF { self.store.shelf[before..].iter_mut().for_each(|s| *s |= HINT) }
         self.grow_counts();
         self.find_twins(&types);
@@ -259,40 +284,94 @@ impl Memory {
         Ok(Report { piece: self.pieces.len() - 1, again: false, born, bytes: bytes.len() as u32 })
     }
 
+    /// Положить в ряд слово или промежуток, собранный из знаков.
+    fn settle(&mut self, run: &[Id], edge: &[bool], dense: &Option<Parts>) {
+        if edge[run[0] as usize] { let id = self.store.intern(run, GAP).0; return self.push(id) }
+        let Some(m) = dense else { let id = self.store.intern(run, WORD).0; return self.push(id) };
+        for w in m.split(run) {
+            let id = self.store.intern(&w, WORD).0;
+            self.push(id);
+            self.dense[id as usize] += 1;
+            self.densed += 1;
+        }
+    }
     fn push(&mut self, id: Id) {
         self.grow_counts();
         let p = self.row.len() as u32;
         self.row.push(id);
         self.busy.push(id == NONE);
         if id == NONE { self.back.push(NONE); return }
+        if self.last.len() < self.store.len() { self.last.resize(self.store.len(), NONE) }
         self.back.push(self.last[id as usize]);
         self.last[id as usize] = p;
         self.count[id as usize] += 1;
+        self.places[id as usize] += 1;
     }
-    fn grow_counts(&mut self) { self.count.resize(self.store.len(), 0); self.last.resize(self.store.len(), NONE) }
+    fn grow_counts(&mut self) {
+        let n = self.store.len();
+        if self.head_next.len() == n { return }
+        for a in [&mut self.count, &mut self.places, &mut self.uses, &mut self.dense, &mut self.split_at] { a.fill_to(n, 0) }
+        self.head_next.fill_to(n, FREE);
+    }
+    fn tally(&self, a: &Array<u32>, id: Id) -> u32 { a.get(id as usize).copied().unwrap_or(0) }
+    /// Счёт ряда знаков, если он встречался именно в такой нарезке: одни и те же
+    /// байты можно сложить из разных знаков.
+    fn met(&self, a: &Array<u32>, q: &[Id]) -> Option<u32> {
+        self.store.find(q).filter(|&i| q.len() == 1 || !self.store.on(i, SIGN) && self.store.body(i) == q).map(|i| self.tally(a, i)).filter(|&c| c > 0)
+    }
+    fn count_words(&self) -> u32 { (0..self.places.len() as Id).filter(|&i| self.is_word(i)).map(|i| self.places[i as usize]).sum() }
+
+    // ---------- разборы ----------
+
+    /// Из каких частей сложено слово.
+    pub fn split_of(&self, id: Id) -> Option<&[Id]> {
+        let a = self.tally(&self.split_at, id) as usize;
+        (a > 0).then(|| &self.split_body[a..a + self.split_body[a - 1] as usize])
+    }
+    /// Все разборы по порядку номеров.
+    pub fn splits(&self) -> impl Iterator<Item = (Id, &[Id])> + '_ { (0..self.split_at.len() as Id).filter_map(|i| self.split_of(i).map(|s| (i, s))) }
+    fn set_split(&mut self, id: Id, parts: &[Id]) {
+        self.grow_counts();
+        self.split_body.push(parts.len() as u32);
+        self.split_at[id as usize] = self.split_body.len() as u32;
+        self.split_body.extend(parts);
+        for &p in parts { self.uses[p as usize] += 1 }
+        self.used += parts.len() as u64;
+    }
+    fn drop_split(&mut self, id: Id) {
+        let Some(old) = self.split_of(id).map(|s| s.to_vec()) else { return };
+        for &p in &old { self.uses[p as usize] -= 1 }
+        self.used -= old.len() as u64;
+        self.split_at[id as usize] = 0;
+    }
+    /// Разбор по опыту: часть тем дешевле, чем в большем числе разборов стоит.
+    fn cheapest(&self, w: &[Id], tally: &Array<u32>, total: u64, whole: bool, long: usize) -> Vec<Vec<Id>> {
+        cheapest(w, whole, long, unknown(total), |q| {
+            if q.contains(&NONE) { return None }
+            self.met(tally, q).map(|c| price(total, c))
+        })
+    }
 
     /// Мало знаков для собственного правила: берётся правило из опыта, если
     /// оно знакомо с этими знаками. Иначе искалка границ работает на куске.
-    fn choose_rule(&mut self, sr: SignRule, signs: &[Id], kind: u8) -> usize {
-        let near = self.near_rule(&sr, signs, kind);
-        if signs.len() < 60_000 { if let Some((i, c)) = near { if c > 0.9 { return i } } }
-        let mut edges = if matches!(kind, kinds::DENSE | kinds::LIST) { vec![] } else { seek_borders::learn(&signs[..signs.len().min(SAMPLE)]) };
-        let mut met = vec![false; self.store.len()];
-        signs.iter().for_each(|&s| met[s as usize] = true);
-        let seen: Vec<Id> = (0..met.len() as Id).filter(|&i| met[i as usize]).collect();
+    fn choose_rule(&mut self, sr: SignRule, first: &[Id], met: &[u32], total: usize, kind: u8) -> usize {
+        let near = self.near_rule(&sr, met, total, kind);
+        if total < 60_000 { if let Some((i, c)) = near { if c > 0.9 { return i } } }
+        let mut edges = if matches!(kind, kinds::DENSE | kinds::LIST) { vec![] } else { seek_borders::learn(&first[..first.len().min(SAMPLE)]) };
+        let seen: Vec<Id> = (0..met.len() as Id).filter(|&i| met[i as usize] > 0).collect();
         let mut known: Vec<Vec<u8>> = kinds::borders(kind).chars().map(|c| c.to_string().into_bytes()).collect();
         if kind == kinds::JSON { known.extend(kinds::escaped_borders().map(|b| b.to_vec())) }
         for b in known {
             let b: Vec<Id> = b.iter().map(|&b| b as Id).collect();
-            if let Some(id) = self.store.find(&b) { if met.get(id as usize) == Some(&true) && !edges.contains(&id) { edges.push(id) } }
+            if let Some(id) = self.store.find(&b) { if met.get(id as usize).is_some_and(|&n| n > 0) && !edges.contains(&id) { edges.push(id) } }
         }
         self.rules.push(Rule { signs: sr, edges, seen, kind, debt: 0 });
         self.rules.len() - 1
     }
-    fn near_rule(&self, sr: &SignRule, signs: &[Id], kind: u8) -> Option<(usize, f64)> {
-        let multi = signs.iter().any(|&s| s >= 128);
+    fn near_rule(&self, sr: &SignRule, met: &[u32], total: usize, kind: u8) -> Option<(usize, f64)> {
+        let multi = met.iter().skip(128).any(|&n| n > 0);
         self.rules.iter().enumerate().filter(|(_, r)| r.kind == kind && (!multi || r.signs[2..5].iter().zip(&sr[2..5]).any(|(a, b)| a == b && *a > 1) || r.signs == *sr))
-            .map(|(i, r)| (i, signs.iter().filter(|s| r.seen.binary_search(s).is_ok()).count() as f64 / signs.len().max(1) as f64
+            .map(|(i, r)| (i, r.seen.iter().map(|&s| met.get(s as usize).copied().unwrap_or(0) as usize).sum::<usize>() as f64 / total.max(1) as f64
                 + r.seen.len().min(500) as f64 * 1e-6))
             .max_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -315,7 +394,7 @@ impl Memory {
         let fits = |w: Id| w != NONE && self.store.on(w, WORD) && !self.store.on(w, SIGN) && self.store.body(w).len() <= 200
             && self.store.body(w).iter().all(|&s| self.store.on(s, SIGN));
         for &w in &self.row[start..end] { if fits(w) && have.insert(w) { out.push(w) } }
-        let fresh = out.iter().filter(|w| !self.split.contains_key(w)).count() as u32;
+        let fresh = out.iter().filter(|&&w| self.split_of(w).is_none()).count() as u32;
         let mine = &self.rules[ri];
         'all: for p in self.pieces.iter().rev() {
             let r = &self.rules[p.rule as usize];
@@ -329,26 +408,34 @@ impl Memory {
         }
         (out, fresh)
     }
-    fn count_split(&mut self, parts: &[Id], add: bool) {
-        for &p in parts {
-            let k = self.signs_of(p);
-            if add { *self.stock.entry(k).or_default() += 1 } else if let Some(c) = self.stock.get_mut(&k) { *c -= 1; if *c == 0 { self.stock.remove(&k); } }
-        }
-    }
-
-    fn split_words(&mut self, types: &[Id]) {
+    /// Разобрать слова, у которых разбора ещё нет. `model`: чему искалка
+    /// только что научилась; без неё служит прежний опыт.
+    fn split_words(&mut self, types: &[Id], model: Option<&Parts>) {
+        let mut new: Vec<(Id, Vec<Id>)> = vec![];
         for &w in types {
-            if self.split.contains_key(&w) || self.store.on(w, SIGN) || self.store.body(w).len() > 200 { continue }
+            if self.split_of(w).is_some() || self.store.on(w, SIGN) || self.store.body(w).len() > 200 { continue }
             let body = self.store.body(w).to_vec();
             if !body.iter().all(|&s| self.store.on(s, SIGN)) { continue }
-            let ids: Vec<Id> = self.parts.split(&body).iter().map(|q| self.store.intern(q, PART).0).collect();
-            self.count_split(&ids, true);
-            self.split.insert(w, ids);
+            let parts = match model { Some(m) => m.split(&body), None => self.cheapest(&body, &self.uses, self.used, false, LONG) };
+            new.push((w, parts.iter().map(|q| self.store.intern(q, PART).0).collect()));
         }
-        self.family.clear();
-        let mut ws: Vec<Id> = self.split.keys().copied().collect();
-        ws.sort_unstable();
-        for w in ws { if let Some(s) = self.stem(&self.split[&w]) { self.family.entry(s).or_default().push(w) } }
+        // Счёт меняется после всех разборов: слова куска равны между собой.
+        for (w, ids) in new { self.set_split(w, &ids) }
+        self.gather_kin();
+    }
+    fn gather_kin(&mut self) {
+        let n = self.store.len();
+        for a in [&mut self.kin_head, &mut self.kin_next] { a.iter_mut().for_each(|x| *x = NONE); a.fill_to(n, NONE) }
+        for w in (0..n as Id).rev() {
+            let Some(s) = self.split_of(w).and_then(|s| self.stem(s)) else { continue };
+            self.kin_next[w as usize] = self.kin_head[s as usize];
+            self.kin_head[s as usize] = w;
+        }
+    }
+    /// Слова с такой основой.
+    fn family(&self, stem: Id) -> impl Iterator<Item = Id> + '_ {
+        let mut w = self.kin_head.get(stem as usize).copied().unwrap_or(NONE);
+        std::iter::from_fn(move || { if w == NONE { return None } let r = w; w = self.kin_next[w as usize]; Some(r) })
     }
     fn len_signs(&self, id: Id) -> usize { if self.store.on(id, SIGN) { 1 } else { self.store.body(id).len() } }
     /// Основа: самая длинная часть, если она занимает не меньше половины слова.
@@ -359,17 +446,37 @@ impl Memory {
         (l >= 3 && l * 2 >= all).then_some(s)
     }
     fn head(body: &[Id]) -> [Id; 3] { [body[0], body[1], body.get(2).copied().unwrap_or(NONE)] }
+    fn head_slot(&self, h: [Id; 3]) -> usize {
+        let x = h.iter().fold(0u64, |a, &b| (a ^ b as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        (x >> 32) as usize & (self.head_tab.len() - 1)
+    }
     fn note_head(&mut self, id: Id) {
-        let v = self.by_head.entry(Self::head(self.store.body(id))).or_default();
-        if !v.contains(&id) { v.push(id) }
+        self.grow_counts();
+        if self.head_next[id as usize] != FREE { return }
+        if self.heads as usize * 2 > self.head_tab.len() {
+            let all: Vec<Id> = (0..self.head_next.len() as Id).filter(|&i| self.head_next[i as usize] != FREE).collect();
+            self.head_tab = vec![NONE; self.head_tab.len() * 4].into();
+            for i in all { self.hang_head(i) }
+        }
+        self.hang_head(id);
+        self.heads += 1;
+    }
+    fn hang_head(&mut self, id: Id) {
+        let s = self.head_slot(Self::head(self.store.body(id)));
+        self.head_next[id as usize] = self.head_tab[s];
+        self.head_tab[s] = id;
     }
     /// Самая длинная известная связка, стоящая в этом месте ряда.
     pub fn known_at(&self, row: &[Id], p: usize) -> Option<Id> {
         if p + 1 >= row.len() || row[p] == NONE { return None }
         let mut best: Option<Id> = None;
         for k in [row.get(p + 2).copied().unwrap_or(NONE), NONE] {
-            for &c in self.by_head.get(&[row[p], row[p + 1], k]).into_iter().flatten() {
-                if row[p..].starts_with(self.store.body(c)) && best.map_or(true, |b| self.store.body(b).len() < self.store.body(c).len()) { best = Some(c) }
+            let key = [row[p], row[p + 1], k];
+            let mut at = self.head_tab[self.head_slot(key)];
+            while at != NONE {
+                let c = at;
+                at = self.head_next[c as usize];
+                if Self::head(self.store.body(c)) == key && row[p..].starts_with(self.store.body(c)) && best.map_or(true, |b| self.store.body(b).len() < self.store.body(c).len()) { best = Some(c) }
             }
         }
         best
@@ -380,7 +487,7 @@ impl Memory {
         while p < b {
             if let Some(id) = self.known_at(&self.row[..b], p) {
                 let n = self.store.body(id).len();
-                self.busy[p..p + n].iter_mut().for_each(|x| *x = true);
+                (p..p + n).for_each(|i| self.busy.set(i, true));
                 self.count[id as usize] += 1;
                 p += n;
             } else { p += 1 }
@@ -414,12 +521,15 @@ impl Memory {
 
     /// Перечитать всё прочитанное заново: так старая память получает нарезку
     /// нового движка. Исходные файлы не нужны, куски возвращаются из ряда.
-    pub fn reread(&self) -> Result<Memory, Error> {
+    pub fn reread(&self) -> Result<Memory, Error> { self.reread_with(|_| Ok(())) }
+    /// `rest` зовётся после каждого куска: там новую память можно отложить на диск.
+    pub fn reread_with(&self, mut rest: impl FnMut(&mut Memory) -> Result<(), Error>) -> Result<Memory, Error> {
         let mut m = Memory::new();
         m.limit = self.limit;
         for p in &self.pieces {
             let r = m.ingest(&p.name, &self.piece_bytes(p))?;
             m.pieces[r.piece].seen = p.seen;
+            rest(&mut m)?;
         }
         Ok(m)
     }
@@ -440,11 +550,40 @@ impl Memory {
         if json { kinds::unwrap(&t) } else { t }
     }
     /// Стоит ли вещь в ряду сама. У связки есть счёт, но в ряду лежат её звенья.
-    fn in_row(&self, id: Id) -> bool { self.last[id as usize] != NONE }
+    fn in_row(&self, id: Id) -> bool { self.tally(&self.places, id) > 0 }
     /// Все места вещи в ряду, от поздних к ранним.
     pub fn at(&self, id: Id) -> impl Iterator<Item = u32> + '_ {
         let mut p = self.last.get(id as usize).copied().unwrap_or(NONE);
-        std::iter::from_fn(move || { if p == NONE { return None } let r = p; p = self.back[p as usize]; Some(r) })
+        let mut rest = self.sealed_places(id);
+        let mut was = None;
+        std::iter::from_fn(move || {
+            if p != NONE { let r = p; p = self.back[(p - self.sealed) as usize]; return Some(r) }
+            if rest.is_empty() { return None }
+            let d = unpack(&mut rest);
+            let r = match was { None => d, Some(w) => w - d };
+            was = Some(r);
+            Some(r)
+        })
+    }
+    fn sealed_places(&self, id: Id) -> &[u8] {
+        let i = id as usize;
+        if i >= self.post_end.len() { return &[] }
+        let a = if i == 0 { 0 } else { self.post_end[i - 1] as usize };
+        &self.post[a..self.post_end[i] as usize]
+    }
+    /// Все места вещи одной короткой записью: новые впереди прежних.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn pack_places(&self, id: Id, out: &mut Vec<u8>) {
+        let mut was: Option<u32> = None;
+        let mut p = self.last.get(id as usize).copied().unwrap_or(NONE);
+        while p != NONE {
+            pack(was.map_or(p, |w| w - p), out);
+            was = Some(p);
+            p = self.back[(p - self.sealed) as usize];
+        }
+        let mut old = self.sealed_places(id);
+        if let (Some(w), false) = (was, old.is_empty()) { let d = unpack(&mut old); pack(w - d, out) }
+        out.extend_from_slice(old);
     }
     /// Места связки: проверяются места её самого редкого звена.
     pub fn at_any(&self, id: Id, cap: usize) -> Vec<u32> {
@@ -530,7 +669,7 @@ impl Memory {
             if kind == kinds::DENSE && !edge && !edges.is_empty() {
                 // Знакомое слово берётся целиком, остальное режется по опыту.
                 let mut a = i;
-                for w in self.dense_model.split(&ids[i..j]) {
+                for w in self.cheapest(&ids[i..j], &self.dense, self.densed, true, DENSE_LONG) {
                     let b = a + w.len();
                     let id = if w.contains(&NONE) { None } else { self.store.find(&w).filter(|&x| self.in_row(x)) };
                     out.push(Unit { bytes: signs[a..b].iter().flat_map(|s| s.0.clone()).collect(), id, edge });
@@ -559,9 +698,9 @@ impl Memory {
         for t in tw { let mut v = signs.clone(); v[0] = t; variants.push((v, 0.95)) }
         for (v, k) in variants {
             if let Some(id) = self.store.find(&v).filter(|&i| self.in_row(i)) { out.push((id, k)) }
-            let split: Option<Vec<Id>> = self.parts.split(&v).iter().map(|q| self.store.find(q)).collect();
+            let split: Option<Vec<Id>> = self.cheapest(&v, &self.uses, self.used, false, LONG).iter().map(|q| self.store.find(q)).collect();
             let Some(st) = split.and_then(|s| self.stem(&s)) else { continue };
-            for &w in self.family.get(&st).into_iter().flatten() {
+            for w in self.family(st) {
                 if self.store.body(w)[0] == v[0] { out.push((w, 0.7 * k)) }
             }
         }
@@ -590,7 +729,7 @@ impl Memory {
 
     /// Родня слова: слова с той же основой.
     pub fn kin(&self, id: Id) -> Vec<Id> {
-        let mut v: Vec<Id> = self.split.get(&id).and_then(|s| self.stem(s)).and_then(|s| self.family.get(&s)).into_iter().flatten().copied().filter(|&w| w != id).collect();
+        let mut v: Vec<Id> = self.split_of(id).and_then(|s| self.stem(s)).into_iter().flat_map(|s| self.family(s)).filter(|&w| w != id).collect();
         v.sort_by_key(|&w| (std::cmp::Reverse(self.count[w as usize]), w));
         v
     }
@@ -654,7 +793,7 @@ impl Memory {
         v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         // Одна основа, один ответ.
         let mut stems = HashSet::new();
-        v.retain(|x| { let k = self.split.get(&x.0).and_then(|s| self.stem(s)).unwrap_or(x.0); stems.insert(k) });
+        v.retain(|x| { let k = self.split_of(x.0).and_then(|s| self.stem(s)).unwrap_or(x.0); stems.insert(k) });
         v.truncate(top);
         v
     }
@@ -852,7 +991,7 @@ impl Memory {
     /// Мера нового: сколько битов стоит каждое слово, если знать прошлое.
     pub fn surprise(&self, units: &[Unit]) -> Vec<f64> {
         let n = self.words as f64 + 1.0;
-        let kinds = self.split.len() as f64 + 1.0;
+        let kinds = self.split_at.iter().filter(|&&a| a > 0).count() as f64 + 1.0;
         let mut prev: Option<Id> = None;
         units.iter().map(|u| {
             if u.edge { return 0.0 }
@@ -880,8 +1019,19 @@ impl Memory {
         }).collect()
     }
 
+    /// Сколько байтов занимает память целиком, где бы она ни лежала.
+    pub fn laid(&self) -> usize {
+        let four = [&self.store.body_end, &self.store.body, &self.store.size, &self.store.table, &self.store.up_head, &self.store.up_next, &self.store.up_parent, &self.row,
+            &self.count, &self.places, &self.split_at, &self.split_body, &self.uses, &self.dense, &self.kin_head, &self.kin_next, &self.head_tab, &self.head_next];
+        four.iter().map(|a| a.len()).sum::<usize>() * 4 + self.store.shelf.len() + self.store.hash.len() * 8 + self.busy.len / 8 + self.post_end.len() * 8 + self.post.len()
+            + (self.last.len() + self.back.len()) * 4
+    }
+    /// Сколько байтов занято в памяти и не лежит в снимке. Остальное поднято с
+    /// диска страницами, и система вправе забрать их обратно.
     pub fn ram(&self) -> usize {
-        self.store.ram() + self.row.len() * 9 + self.count.len() * 8 + self.split.len() * 60
+        self.store.ram() + self.row.held() + self.busy.words.held() + self.split_at.held() + self.split_body.held() + self.count.held() + self.places.held()
+            + self.post_end.held() + self.post.held() + (self.last.len() + self.back.len()) * 4 + self.uses.held() + self.dense.held()
+            + self.kin_head.held() + self.kin_next.held() + self.head_tab.held() + self.head_next.held()
     }
 
     /// Пересчитать всё выводимое после загрузки.
@@ -889,27 +1039,41 @@ impl Memory {
         let row = std::mem::take(&mut self.row);
         let busy = std::mem::take(&mut self.busy);
         let count = std::mem::take(&mut self.count);
-        self.back.clear();
-        self.last.clear();
-        for id in row { self.push(id) }
+        self.count.fill_to(self.places.len(), 0);
+        for &id in row.iter() { self.push(id) }
         self.busy = busy;
-        for id in 0..self.store.len() as Id { if self.store.on(id, PHRASE) && id >= 256 { self.note_head(id); } }
+        for id in 256..self.store.len() as Id { if self.store.on(id, PHRASE) { self.note_head(id) } }
+        self.grow_counts();
         self.count = count;
-        self.words = self.row.iter().filter(|&&x| self.is_word(x)).count() as u32;
-        let types = self.types();
-        for p in &self.pieces {
+        self.words = self.count_words();
+        for i in 0..self.pieces.len() {
+            let p = &self.pieces[i];
             if self.rules[p.rule as usize].kind != kinds::DENSE { continue }
-            for &w in &self.row[p.start as usize..p.end as usize] {
+            for q in p.start as usize..p.end as usize {
+                let w = self.row[q];
                 if self.store.on(w, GAP) && !self.store.on(w, WORD) { continue }
-                let k = if self.store.on(w, SIGN) { vec![w] } else { self.store.body(w).to_vec() };
-                *self.dense.entry(k).or_default() += 1;
+                self.dense[w as usize] += 1;
+                self.densed += 1;
             }
         }
-        self.dense_model = Parts::of(&self.dense, true, DENSE_LONG);
-        let splits: Vec<Vec<Id>> = self.split.values().cloned().collect();
-        for s in &splits { self.count_split(s, true) }
-        self.parts = Parts::of(&self.stock, false, LONG);
-        self.split_words(&[]);
+        self.gather_kin();
+        let types = self.types();
         self.find_twins(&types);
     }
+    /// Разбор из файла.
+    pub(crate) fn put_split(&mut self, id: Id, parts: &[Id]) { self.set_split(id, parts) }
+}
+
+/// Число по семь битов в байте: малое занимает один байт.
+#[cfg(not(target_arch = "wasm32"))]
+fn pack(mut x: u32, out: &mut Vec<u8>) { while x >= 128 { out.push(x as u8 | 128); x >>= 7 } out.push(x as u8) }
+fn unpack(b: &mut &[u8]) -> u32 {
+    let (mut x, mut k) = (0u32, 0);
+    while let Some((&f, rest)) = b.split_first() {
+        *b = rest;
+        x |= ((f & 127) as u32) << k;
+        k += 7;
+        if f < 128 || k > 28 { break }
+    }
+    x
 }

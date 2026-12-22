@@ -2,7 +2,7 @@
 //! кто: единственное место, где лежат тела вещей;
 //! принимает: состав (список уже известных вещей) и полку;
 //! отдаёт: номер вещи; одинаковое содержимое всегда даёт один и тот же номер;
-//! зовёт: -;
+//! зовёт: array;
 //! меняет: себя: добавляет вещь или полку;
 //! не делает: не знает, что такое слово и текст; тело после рождения не меняет;
 //! при замене: номера зависят от порядка чтения; то, что живёт вне памяти, должно держаться за содержимое, а не за номер.
@@ -10,6 +10,8 @@
 //! Адрес вещи считается от её байтов, а не от способа сборки. Хэш составной:
 //! H(ab) = H(a) * B^|b| + H(b), поэтому он выводится из адресов частей без
 //! раскрытия вещи до байтов. Тело после рождения не меняется.
+
+use crate::array::Array;
 
 pub type Id = u32;
 pub const NONE: u32 = u32::MAX;
@@ -48,21 +50,21 @@ fn join(a: u64, b: u64, blen: u32) -> u64 {
 /// Параллельные массивы: одна вещь, одна строка во всех массивах.
 #[derive(Clone, Default)]
 pub struct Store {
-    pub body_end: Vec<u32>,
-    pub body: Vec<Id>,
-    pub shelf: Vec<u8>,
-    size: Vec<u32>,
-    hash: Vec<u64>,
-    table: Vec<u32>,
-    up_head: Vec<u32>,
-    up_next: Vec<u32>,
-    up_parent: Vec<Id>,
+    pub body_end: Array<u32>,
+    pub body: Array<Id>,
+    pub shelf: Array<u8>,
+    pub(crate) size: Array<u32>,
+    pub(crate) hash: Array<u64>,
+    pub(crate) table: Array<u32>,
+    pub(crate) up_head: Array<u32>,
+    pub(crate) up_next: Array<u32>,
+    pub(crate) up_parent: Array<Id>,
 }
 
 impl Store {
     /// Дно: 256 байтов.
     pub fn new() -> Self {
-        let mut s = Store { table: vec![NONE; 1 << 12], ..Default::default() };
+        let mut s = Store { table: vec![NONE; 1 << 12].into(), ..Default::default() };
         for b in 0..256u32 {
             s.push_row(&[], (b as u64 + 1) % P, 1, 0);
         }
@@ -123,7 +125,7 @@ impl Store {
     fn push_row(&mut self, body: &[Id], h: u64, n: u32, shelf: u8) -> Id {
         if (self.len() + 1) * 2 > self.table.len() { self.grow() }
         let id = self.len() as Id;
-        self.body.extend_from_slice(body);
+        self.body.extend(body);
         self.body_end.push(self.body.len() as u32);
         self.shelf.push(shelf);
         self.size.push(n);
@@ -137,7 +139,8 @@ impl Store {
         for (k, &c) in body.iter().enumerate() {
             if body[..k].contains(&c) { continue }
             self.up_parent.push(id);
-            self.up_next.push(self.up_head[c as usize]);
+            let next = self.up_head[c as usize];
+            self.up_next.push(next);
             self.up_head[c as usize] = self.up_parent.len() as u32 - 1;
         }
         id
@@ -151,7 +154,7 @@ impl Store {
             while t[i] != NONE { i = (i + 1) & m }
             t[i] = id as u32;
         }
-        self.table = t;
+        self.table = t.into();
     }
     /// Куда входит вещь (от новых к старым).
     pub fn up(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
@@ -188,7 +191,9 @@ impl Store {
         }
         Some(s)
     }
+    /// Сколько байтов занято в памяти и не лежит в снимке.
     pub fn ram(&self) -> usize {
-        self.len() * (4 + 1 + 4 + 8 + 4) + (self.body.len() + self.table.len()) * 4 + self.up_parent.len() * 8
+        self.body_end.held() + self.body.held() + self.shelf.held() + self.size.held() + self.hash.held() + self.table.held()
+            + self.up_head.held() + self.up_next.held() + self.up_parent.held()
     }
 }

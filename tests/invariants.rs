@@ -149,7 +149,7 @@ fn a_new_language_is_learned_in_a_full_memory() {
     m.ingest("прошлое", past.as_bytes()).unwrap();
     m.ingest("новое", new.as_bytes()).unwrap();
     let id = m.read("дорогость".as_bytes()).iter().find_map(|u| u.id).expect("слово известно");
-    assert!(!m.kin(id).is_empty(), "у слова нет родни: {:?}", m.split[&id].iter().map(|&p| m.store.text(p)).collect::<Vec<_>>());
+    assert!(!m.kin(id).is_empty(), "у слова нет родни: {:?}", m.split_of(id).unwrap().iter().map(|&p| m.store.text(p)).collect::<Vec<_>>());
 }
 #[test]
 fn exact_phrase_comes_first() {
@@ -341,4 +341,48 @@ fn documents_point_to_real_things() {
     for (m, _) in axmv2::passport::FILES { if !["main", "lib"].contains(&m) { assert!(guide.contains(&format!("| `{m}` |")), "в руководстве нет модуля {m}") } }
     let v = env!("CARGO_PKG_VERSION");
     assert!(read("CHANGELOG.md").contains(&format!("## {v},")), "в истории нет версии {v}");
+}
+
+#[test]
+fn resting_on_disk_changes_nothing() {
+    let d = dir("rest");
+    let _ = std::fs::remove_dir_all(&d);
+    let json = wrapped(40);
+    let list: String = (0..60).map(|i| format!("слово{}, словами{}, словом{}\n", "абвгд".chars().nth(i % 5).unwrap(), i, i)).collect();
+    let pieces: Vec<(&str, Vec<u8>)> = vec![("стих", verse(400).into_bytes()), ("шум", noise(3000, 7)), ("партии", chess(60).into_bytes()), ("json", json.into()), ("список", list.into_bytes()),
+        ("китай", "玄德曰：曹操引軍至。玄德與關張同行，曹操大怒。".repeat(200).into_bytes()), ("ещё стих", verse(700).into_bytes()), ("байт", vec![0])];
+    let mut whole = Memory::new();
+    let mut k = Disk::open(&d).unwrap();
+    for (n, b) in &pieces {
+        whole.ingest(n, b).unwrap();
+        k.ingest(n, b, None).unwrap();
+        k.checkpoint().unwrap();
+        assert_eq!(k.mem.ram(), 0, "после снимка память ничего не держит при себе");
+        assert!(k.mem.save() == whole.save(), "{n}: память разошлась");
+        for id in 0..whole.store.len() as Id {
+            assert!(k.mem.at(id).eq(whole.at(id)), "{n}: места вещи {id}");
+            assert_eq!(k.mem.kin(id), whole.kin(id));
+            assert!(k.mem.store.up(id).eq(whole.store.up(id)));
+        }
+    }
+    let ask = |m: &Memory| ["мой дядя", "e4 e5", "玄德", "слово"].map(|q| axmv2::api::look(m, "ask", q.as_bytes()).unwrap());
+    assert_eq!(ask(&k.mem), ask(&whole));
+    // Перечитывание с откладыванием и без него даёт одно и то же.
+    assert!(k.reread().unwrap().save() == whole.reread().unwrap().save());
+    // Снимок открывается заново, повреждённый отклоняется в любом месте.
+    drop(k);
+    let snap = d.join("snapshot.ax");
+    assert!(Disk::open(&d).unwrap().mem.save() == whole.save());
+    let good = std::fs::read(&snap).unwrap();
+    let mut x = 12345u32;
+    for _ in 0..60 {
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        let at = x as usize % good.len();
+        let mut bad = good.clone();
+        bad[at] ^= 1 << (x >> 29);
+        std::fs::write(&snap, &bad).unwrap();
+        // Пустоты между разделами не значат ничего: там память обязана остаться прежней.
+        if let Ok(m) = Disk::open(&d) { assert!(m.mem.save() == whole.save(), "пропущено повреждение в {at}") }
+    }
+    for n in [0, 5, 11, 12, 100, good.len() / 2, good.len() - 65536 * 2] { std::fs::write(&snap, &good[..n]).unwrap(); assert!(Disk::open(&d).is_err(), "обрезок {n}") }
 }

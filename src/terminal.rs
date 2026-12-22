@@ -13,9 +13,7 @@ use std::time::Instant;
 macro_rules! say { ($o:expr, $($x:tt)*) => { { $o += &format!($($x)*); $o.push('\n'); } } }
 
 fn top(m: &Memory, shelf: u8, n: usize) -> String {
-    let mut use_ = std::collections::HashMap::new();
-    for s in m.split.values() { for &p in s { *use_.entry(p).or_insert(0u32) += 1 } }
-    let c = |i: Id| if shelf == PART { use_.get(&i).copied().unwrap_or(0) } else { m.count[i as usize] };
+    let c = |i: Id| if shelf == PART { m.uses[i as usize] } else { m.count[i as usize] };
     let mut v: Vec<Id> = (0..m.store.len() as Id).filter(|&i| m.store.on(i, shelf) && (shelf != PART || i >= 256 && !m.store.on(i, SIGN))).collect();
     let k = v.len();
     v.sort_by_key(|&i| std::cmp::Reverse(c(i)));
@@ -43,7 +41,7 @@ pub fn answer(m: &Memory, cmd: &str, a: &[String]) -> Option<String> {
             for (n, s) in [("знаки", SIGN), ("части", PART), ("слова", WORD), ("связки", PHRASE)] { say!(o, "{n} {}\n", top(m, s, 60)) }
             let mut tw: Vec<_> = m.twin.iter().map(|(&a, b)| m.store.text(a) + "→" + &b.iter().map(|&b| m.store.text(b)).collect::<String>()).collect();
             tw.sort();
-            say!(o, "двойники {}\nпамять {} КБ, файл {} КБ", tw.join(" "), m.ram() / 1024, m.save().len() / 1024);
+            say!(o, "двойники {}\nвсего {} КБ, из них не на диске {} КБ", tw.join(" "), m.laid() / 1024, m.ram() / 1024);
         }
         "ask" => {
             let q = a.join(" ");

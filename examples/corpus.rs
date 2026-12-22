@@ -18,7 +18,7 @@ fn main() {
             for (n, s) in [("части", PART), ("слова", WORD), ("связки", PHRASE)] {
                 let mut v: Vec<Id> = (256..m.store.len() as Id).filter(|&i| m.store.on(i, s) && !m.store.on(i, SIGN)).collect();
                 let mut u = std::collections::HashMap::new();
-                for x in m.split.values() { for &p in x { *u.entry(p).or_insert(0u32) += 1 } }
+                for (_, x) in m.splits() { for &p in x { *u.entry(p).or_insert(0u32) += 1 } }
                 v.sort_by_key(|&i| std::cmp::Reverse(if s == PART { u.get(&i).copied().unwrap_or(0) } else { m.count[i as usize] }));
                 println!("  {n}: {}", v.iter().take(22).map(|&i| m.store.text(i).replace('\n', "⏎").chars().take(50).collect::<String>()).collect::<Vec<_>>().join(" | "));
             }

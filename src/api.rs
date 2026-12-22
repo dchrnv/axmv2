@@ -29,7 +29,6 @@ fn kind(m: &Memory, id: Id) -> &'static str {
     else if m.store.on(id, WORD) { "word" } else if m.store.on(id, SIGN) { "sign" } else if m.store.on(id, PART) { "part" } else if m.store.on(id, GAP) { "gap" } else { "byte" }
 }
 fn node(m: &Memory, id: Id, n: u32) -> String { format!("{{\"id\":{id},\"t\":{},\"n\":{n},\"k\":\"{}\"}}", q(&m.store.text(id)), kind(m, id)) }
-fn part_use(m: &Memory) -> HashMap<Id, u32> { let mut c = HashMap::new(); for s in m.split.values() { for &p in s { *c.entry(p).or_default() += 1 } } c }
 
 fn place(m: &Memory, p: &Place) -> String {
     let b = &m.pieces[p.piece];
@@ -42,13 +41,13 @@ pub fn thing(m: &Memory, id: Id) -> String {
     if id as usize >= m.store.len() { return "{}".into() }
     let k = kind(m, id);
     let s = &m.store;
-    let uses = part_use(m);
+    let uses = |i: Id| m.uses.get(i as usize).copied().unwrap_or(0);
     let mut roles = vec![];
     for (b, n) in [(PHRASE, "phrase"), (WORD, "word"), (PART, "part"), (SIGN, "sign")] { if s.on(id, b) { roles.push(n) } }
-    let split: &[Id] = m.split.get(&id).map_or(&[], |v| v);
+    let split: &[Id] = m.split_of(id).unwrap_or(&[]);
     let body = s.body(id);
     // Вверх: слова, где эта часть стоит в разборе, и связки, где стоит слово.
-    let mut words: Vec<Id> = m.split.iter().filter(|(_, v)| v.contains(&id)).map(|x| *x.0).filter(|&w| w != id).collect();
+    let mut words: Vec<Id> = m.splits().filter(|(_, v)| v.contains(&id)).map(|x| x.0).filter(|&w| w != id).collect();
     words.sort_by_key(|&w| (std::cmp::Reverse(m.count[w as usize]), w));
     let nw = words.len();
     let mut phrases: Vec<Id> = s.up(id).filter(|&p| s.on(p, PHRASE)).collect();
@@ -74,9 +73,9 @@ pub fn thing(m: &Memory, id: Id) -> String {
     let bytes = s.bytes(id);
     let cnt = |i: Id| node(m, i, m.count[i as usize]);
     format!("{{\"id\":{id},\"hint\":{},\"t\":{},\"k\":\"{k}\",\"roles\":{},\"n\":{},\"total\":{},\"size\":{},\"items\":{},\"split\":{},\"signs\":{},\"bytes\":{},\"words\":{},\"nw\":{nw},\"phrases\":{},\"np\":{np},\"next\":{},\"prev\":{},\"near\":{},\"instead\":{},\"twin\":{},\"kin\":{},\"places\":{}}}",
-        s.on(id, HINT), q(&show(&bytes)), list(&roles, |r| q(r)), if k == "part" { uses.get(&id).copied().unwrap_or(0) } else { m.count[id as usize] }, at.len(), s.size(id),
+        s.on(id, HINT), q(&show(&bytes)), list(&roles, |r| q(r)), if k == "part" { uses(id) } else { m.count[id as usize] }, at.len(), s.size(id),
         list(if k == "phrase" { body } else { &[] }, |&i| cnt(i)),
-        list(split, |&i| node(m, i, uses.get(&i).copied().unwrap_or(0))),
+        list(split, |&i| node(m, i, uses(i))),
         list(if k == "phrase" { vec![] } else { m.signs_of(id) }.iter().take(60), |&i| node(m, i, m.count[i as usize])),
         list(bytes.iter().take(64), |b| b.to_string()),
         list(words.iter().take(14), |&i| cnt(i)), list(phrases.iter().take(14), |&i| cnt(i)),
@@ -86,7 +85,7 @@ pub fn thing(m: &Memory, id: Id) -> String {
 }
 
 pub fn shelves(m: &Memory) -> String {
-    let uses = part_use(m);
+    let uses = |i: Id| m.uses.get(i as usize).copied().unwrap_or(0);
     let tops = |b: u8, f: &dyn Fn(Id) -> bool, c: &dyn Fn(Id) -> u32| {
         let mut v: Vec<Id> = (0..m.store.len() as Id).filter(|&i| m.store.on(i, b) && f(i)).collect();
         let n = v.len();
@@ -102,7 +101,7 @@ pub fn shelves(m: &Memory) -> String {
         for s in m.signs_of(id) { *sg.entry(s).or_default() += c }
     }
     let signs = tops(SIGN, &|_| true, &|i| sg.get(&i).copied().unwrap_or(0));
-    let parts = tops(PART, &|i| long(i) && uses.contains_key(&i), &|i| uses.get(&i).copied().unwrap_or(0));
+    let parts = tops(PART, &|i| long(i) && uses(i) > 0, &uses);
     let words = tops(WORD, &|i| cnt(i) > 0 && (long(i) || m.signs_of(i).len() == 1), &cnt);
     let phrases = tops(PHRASE, &|_| true, &cnt);
     let mut tw: Vec<(Id, Id)> = m.twin.iter().flat_map(|(&a, v)| v.iter().map(move |&b| (a, b))).filter(|x| x.0 < x.1).collect();
@@ -111,7 +110,7 @@ pub fn shelves(m: &Memory) -> String {
         list(tw, |(a, b)| format!("[{},{}]", node(m, a, 0), node(m, b, 0))),
         list(&m.rules, |r| list(&r.edges, |&e| q(&m.store.text(e)))),
         list(&m.pieces, |p| format!("{{\"name\":{},\"bytes\":{},\"seen\":{},\"born\":{},\"kind\":{}}}", q(&p.name), p.bytes, p.seen, p.born, q(kinds::title(m.rules[p.rule as usize].kind)))),
-        m.store.len(), m.words, m.ram(), m.pieces.iter().map(|p| p.bytes as u64).sum::<u64>())
+        m.store.len(), m.words, m.laid(), m.pieces.iter().map(|p| p.bytes as u64).sum::<u64>())
 }
 
 /// Вещь названа номером или самим словом.
@@ -129,7 +128,7 @@ pub fn said(r: &str) -> String {
 }
 /// Кто отвечает: версия и размер памяти.
 pub fn about(m: &Memory, dir: &str) -> String {
-    format!("{{\"name\":\"axmv2\",\"version\":{},\"dir\":{},\"pieces\":{},\"things\":{},\"ram\":{}}}", q(env!("CARGO_PKG_VERSION")), q(dir), m.pieces.len(), m.store.len(), m.ram())
+    format!("{{\"name\":\"axmv2\",\"version\":{},\"dir\":{},\"pieces\":{},\"things\":{},\"size\":{},\"held\":{}}}", q(env!("CARGO_PKG_VERSION")), q(dir), m.pieces.len(), m.store.len(), m.laid(), m.ram())
 }
 
 /// Вопросы: память не меняется, спрашивать могут многие сразу. Пусто, если

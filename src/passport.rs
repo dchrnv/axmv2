@@ -8,9 +8,9 @@
 //! при замене: новый модуль добавляется в `FILES`; проверка сверяет поле «зовёт» с кодом.
 
 /// Все модули по порядку пути данных.
-pub const FILES: [(&str, &str); 16] = [
+pub const FILES: [(&str, &str); 17] = [
     ("kinds", include_str!("kinds.rs")), ("seek_signs", include_str!("seek_signs.rs")), ("seek_borders", include_str!("seek_borders.rs")),
-    ("seek_parts", include_str!("seek_parts.rs")), ("seek_repeats", include_str!("seek_repeats.rs")), ("store", include_str!("store.rs")),
+    ("seek_parts", include_str!("seek_parts.rs")), ("seek_repeats", include_str!("seek_repeats.rs")), ("array", include_str!("array.rs")), ("store", include_str!("store.rs")),
     ("memory", include_str!("memory.rs")), ("assemble", include_str!("assemble.rs")), ("splice", include_str!("splice.rs")),
     ("disk", include_str!("disk.rs")), ("api", include_str!("api.rs")), ("terminal", include_str!("terminal.rs")), ("serve", include_str!("serve.rs")), ("main", include_str!("main.rs")),
     ("passport", include_str!("passport.rs")), ("lib", include_str!("lib.rs")),

@@ -9,6 +9,7 @@
 
 #![doc = include_str!("../GUIDE.md")]
 pub mod api;
+pub mod array;
 pub mod assemble;
 pub mod disk;
 pub mod kinds;

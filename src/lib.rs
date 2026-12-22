@@ -12,6 +12,8 @@ pub mod api;
 pub mod array;
 pub mod assemble;
 pub mod disk;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod focus;
 pub mod kinds;
 pub mod memory;
 pub mod passport;
@@ -19,6 +21,8 @@ pub mod seek_borders;
 pub mod seek_parts;
 pub mod seek_repeats;
 pub mod seek_signs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sense;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod serve;
 pub mod splice;

@@ -124,3 +124,29 @@ fn it_sleeps_and_wakes_with_the_same_answers() {
     });
     assert_eq!(Disk::open(&dir).unwrap().mem.pieces.len(), 2);
 }
+
+#[test]
+fn it_learns_and_keeps_a_goal() {
+    let dir = folder("goal");
+    let w = ["море", "волна", "парус", "берег", "ветер", "якорь", "огонь", "зола", "уголь", "пепел", "искра", "дым"];
+    let mut x = 7u32;
+    let text: String = (0..5000).map(|i| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; format!("{}{}", w[i / 100 % 2 * 6 + x as usize % 6], if i % 7 == 6 { ".\n" } else { " " }) }).collect();
+    with(&dir, |at, c| {
+        assert!(get(at, "/learn").starts_with("HTTP/1.1 405"));
+        assert_eq!(c.ask("learn", &[]).unwrap().0, 400, "учиться не на чем");
+        let text = format!("{text}огонь маяк скала.\n{text}");
+        assert_eq!(c.ask("read?name=a", text.as_bytes()).unwrap().0, 200);
+        let weigh = format!("/weigh?goal={}&v={}&v={}", wrap("море волна"), wrap("якорь"), wrap("пепел"));
+        assert!(get(at, &weigh).contains("\"sense\":false"));
+        let (code, b) = c.ask("learn", &[]).unwrap();
+        assert_eq!(code, 200, "{}", String::from_utf8_lossy(&b));
+        let first = get(at, &weigh);
+        assert!(first.contains("\"sense\":true,\"stale\":false"), "{first}");
+        let path = get(at, &format!("/path?from={}&goal={}", wrap("огонь"), wrap("маяк скала")));
+        assert!(path.contains("\"piece\":\"a\""), "{path}");
+        // Сон отпускает и чутьё; после него ответ тот же.
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        assert_eq!(get(at, &weigh), first);
+        assert!(get(at, "/path?from=x").starts_with("HTTP/1.1 400") && get(at, "/weigh?goal=x").starts_with("HTTP/1.1 400"));
+    });
+}

@@ -2,7 +2,7 @@
 //! кто: пишет ответы памяти словами, чтобы их читал человек;
 //! принимает: память, команду и её слова;
 //! отдаёт: текст или пусто, если такой команды нет;
-//! зовёт: assemble, memory, store;
+//! зовёт: assemble, focus, memory, sense, store;
 //! меняет: ничего;
 //! не делает: не печатает сам: один и тот же текст отдают и программа, и служба;
 //! при замене: свободно: другие модули от вида текста не зависят.
@@ -59,6 +59,35 @@ pub fn answer(m: &Memory, cmd: &str, a: &[String]) -> Option<String> {
             for (u, s) in u.iter().zip(m.surprise(&u)) { if !u.edge { o += &format!("{}[{s:.0}{}] ", crate::show(&u.bytes), if u.id.is_none() { "*" } else { "" }) } }
             o.push('\n');
         }
+        _ => return None,
+    }
+    Some(o)
+}
+
+/// Ответы, которым нужна цель: `path` и `weigh`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn toward(m: &Memory, sense: Option<&crate::sense::Sense>, cmd: &str, a: &[String]) -> Option<String> {
+    use crate::focus::Focus;
+    let mut o = String::new();
+    match (cmd, a) {
+        ("path", [from, goal]) => {
+            let paths = Focus::new(m, None, goal).map_or(vec![], |f| f.paths(from));
+            if paths.is_empty() { say!(o, "к цели ничего не ведёт") }
+            for p in paths {
+                say!(o, "\nблизость к цели {:.0}%", p.reach * 100.0);
+                for (a, b) in p.parts { say!(o, "  → [{}] {}", m.pieces[m.piece_at(a)].name, m.text(a, b + 1).replace(['\n', '\r', '\u{c}'], " ")) }
+            }
+        }
+        ("weigh", [goal, variants @ ..]) if !variants.is_empty() => {
+            match sense { None => say!(o, "чутьё ещё не училось (команда learn), сужу по общим словам"), Some(s) if s.stale(m) => say!(o, "после последней учёбы прочитано новое: стоит повторить learn"), _ => {} }
+            let v: Vec<&str> = variants.iter().map(|x| x.as_str()).collect();
+            let Some(f) = Focus::new(m, sense, goal) else { return Some("о такой цели память ничего не знает\n".into()) };
+            let mut r: Vec<_> = f.weigh(&v).into_iter().zip(v).collect();
+            r.sort_by(|a, b| b.0.0.total_cmp(&a.0.0));
+            for ((s, ahead), t) in r { say!(o, "{s:6.2}  ближе, чем {:.0}% случайных мест: {t}", ahead * 100.0) }
+        }
+        ("path", _) => say!(o, "нужны начало и цель: path \"огонь\" \"колода Таро\""),
+        ("weigh", _) => say!(o, "нужны цель и варианты: weigh \"цель\" \"вариант\" \"вариант\""),
         _ => return None,
     }
     Some(o)

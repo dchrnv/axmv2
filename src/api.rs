@@ -2,7 +2,7 @@
 //! кто: переводит вопросы программ в вызовы памяти, а ответы в JSON;
 //! принимает: имя команды и байты;
 //! отдаёт: JSON; для `save` байты снимка;
-//! зовёт: assemble, kinds, memory, passport, splice, store;
+//! зовёт: assemble, focus, kinds, memory, passport, sense, splice, store;
 //! меняет: память (`read`, `load`, `reread`, `reset`);
 //! не делает: сам ничего не решает и не ищет;
 //! при замене: имена команд и полей JSON держит страница: менять их вместе с `page/`.
@@ -189,6 +189,20 @@ pub fn look(m: &Memory, cmd: &str, arg: &[u8]) -> Option<Vec<u8>> {
         "save" => return Some(m.save()),
         _ => return None,
     }.into_bytes())
+}
+
+/// Пути от начала к цели.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn path(m: &Memory, from: &str, goal: &str) -> String {
+    let paths = crate::focus::Focus::new(m, None, goal).map_or(vec![], |f| f.paths(from));
+    format!("{{\"paths\":{}}}", list(&paths, |p| format!("{{\"reach\":{:.2},\"parts\":{}}}", p.reach,
+        list(&p.parts, |&(a, b)| { let k = &m.pieces[m.piece_at(a)]; format!("{{\"piece\":{},\"pct\":{:.1},\"t\":{}}}", q(&k.name), (a - k.start) as f64 * 100.0 / (k.end - k.start).max(1) as f64, q(&m.text(a, b + 1))) }))))
+}
+/// Какой вариант ближе к цели. Порядок вариантов сохраняется.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn weigh(m: &Memory, sense: Option<&crate::sense::Sense>, goal: &str, variants: &[&str]) -> String {
+    let v = crate::focus::Focus::new(m, sense, goal).map(|f| f.weigh(variants));
+    format!("{{\"sense\":{},\"stale\":{},\"variants\":{}}}", sense.is_some(), sense.is_none_or(|s| s.stale(m)), list(v.into_iter().flatten().zip(variants), |((s, a), t)| format!("{{\"t\":{},\"score\":{s:.2},\"ahead\":{a:.3}}}", q(t))))
 }
 
 pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {

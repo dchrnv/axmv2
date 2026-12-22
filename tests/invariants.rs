@@ -386,3 +386,71 @@ fn resting_on_disk_changes_nothing() {
     }
     for n in [0, 5, 11, 12, 100, good.len() / 2, good.len() - 65536 * 2] { std::fs::write(&snap, &good[..n]).unwrap(); assert!(Disk::open(&d).is_err(), "обрезок {n}") }
 }
+
+/// Главы двух предметов по очереди; слова внутри главы стоят как попало.
+fn topics(k: usize) -> String {
+    let w = ["море", "волна", "парус", "берег", "ветер", "якорь", "чайка", "шторм", "огонь", "зола", "уголь", "пепел", "искра", "дым", "печь", "жар"];
+    let mut x = 12345u32;
+    (0..k).map(|i| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; format!("{}{}", w[i / 120 % 2 * 8 + x as usize % 8], if i % 7 == 6 { ".\n" } else { " " }) }).collect()
+}
+#[test]
+fn sense_knows_the_subject_without_common_words() {
+    use axmv2::{focus::Focus, sense::Sense};
+    let mut m = Memory::new();
+    m.ingest("a", topics(12_000).as_bytes()).unwrap();
+    let before = m.save();
+    let s = Sense::default().learn(&m, 1.0, |_, _, _| ());
+    assert!(m.save() == before, "учёба не меняет память");
+    let judge = |m: &Memory, s: &Sense| {
+        let v = Focus::new(m, Some(s), "море волна парус").unwrap().weigh(&["якорь чайка шторм", "пепел искра дым"]);
+        assert!(v[0].0 > v[1].0 + 1.0, "{v:?}");
+        v
+    };
+    let v = judge(&m, &s);
+    // Без чутья общих слов нет, и судить не по чему.
+    let bare = Focus::new(&m, None, "море волна парус").map(|f| f.weigh(&["якорь чайка шторм", "пепел искра дым"]));
+    assert!(bare.is_none_or(|b| b[0].0 == b[1].0));
+    // Файл возвращает то же чутьё, повреждённый отклоняется, перечитывание памяти ему не мешает.
+    let d = dir("sense");
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("sense.ax");
+    assert!(Sense::load(&f).unwrap().is_none());
+    s.save(&f).unwrap();
+    let t = Sense::load(&f).unwrap().unwrap();
+    assert_eq!(judge(&m, &t), v);
+    assert_eq!(judge(&m.reread().unwrap(), &t), v);
+    let good = std::fs::read(&f).unwrap();
+    for at in [0, 9, 21, good.len() / 2, good.len() - 1] { let mut b = good.clone(); b[at] ^= 4; std::fs::write(&f, &b).unwrap(); assert!(Sense::load(&f).is_err(), "{at}") }
+    std::fs::write(&f, &good[..good.len() / 2]).unwrap();
+    assert!(Sense::load(&f).is_err());
+    // Новое чтение видно, доучивание сохраняет прежнее.
+    assert!(!t.stale(&m));
+    m.ingest("b", verse(900).as_bytes()).unwrap();
+    assert!(t.stale(&m));
+    let more = t.learn(&m, 1.0, |_, _, _| ());
+    assert!(!more.stale(&m) && more.len() > t.len());
+    judge(&m, &more);
+}
+#[test]
+fn a_path_is_made_of_what_was_read() {
+    use axmv2::focus::Focus;
+    let mut m = Memory::new();
+    m.ingest("a", verse(300).as_bytes()).unwrap();
+    m.ingest("b", format!("{}Мост ведёт в город, где стоит старая башня. {}", verse(42), verse(43)).as_bytes()).unwrap();
+    m.ingest("c", format!("{}Рядом старая башня у моря, под ней спит дракон. {}", verse(40), verse(41)).as_bytes()).unwrap();
+    let before = m.save();
+    let f = Focus::new(&m, None, "дракон спит").unwrap();
+    let p = f.paths("Мост");
+    let ends = p[0].parts.last().unwrap();
+    assert!(m.text(ends.0, ends.1 + 1).contains("дракон"), "{:?}", p.iter().map(|p| p.parts.iter().map(|x| m.text(x.0, x.1 + 1)).collect::<Vec<_>>()).collect::<Vec<_>>());
+    let whole: Vec<String> = m.pieces.iter().map(|p| String::from_utf8(m.piece_bytes(p)).unwrap()).collect();
+    for p in &p {
+        assert!((0.0..=1.001).contains(&p.reach));
+        for &(a, b) in &p.parts { assert!(a <= b && whole[m.piece_at(a)].contains(&m.text(a, b + 1))) }
+    }
+    assert!(p.windows(2).all(|w| w[0].reach >= w[1].reach));
+    assert!(f.paths("Мост").iter().zip(&p).all(|(a, b)| a.parts == b.parts), "ответ всегда один");
+    assert!(f.paths("квазар").is_empty(), "неизвестное начало никуда не ведёт");
+    assert!(Focus::new(&m, None, "").is_none());
+    assert!(m.save() == before);
+}

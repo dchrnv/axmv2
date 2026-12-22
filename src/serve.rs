@@ -2,8 +2,8 @@
 //! кто: держит память открытой и отвечает программам по адресу на этом компьютере;
 //! принимает: запросы HTTP: вопрос в адресе или в теле, новый файл в теле;
 //! отдаёт: JSON, а на вопросы терминала текст;
-//! зовёт: api, disk, kinds, memory, terminal;
-//! меняет: память и её папку (`read`, `reread`, `save`), файл `service` с адресом;
+//! зовёт: api, disk, kinds, memory, sense, terminal;
+//! меняет: память и её папку (`read`, `reread`, `save`), чутьё (`learn`), файл `service` с адресом;
 //! не делает: не слушает сеть; не стирает и не подменяет память; не отвечает страницам чужих сайтов;
 //! при замене: адреса и поля ответов держат внешние программы: их можно добавлять, но не менять.
 //!
@@ -14,11 +14,11 @@
 //! Принятое сразу попадает в журнал, снимок пишется после паузы, и вопросам
 //! он почти не мешает.
 
-use crate::{api, disk::{give_back, Disk}, kinds, memory::{Error, Memory}, terminal};
+use crate::{api, disk::{give_back, Disk}, kinds, memory::{Error, Memory}, sense::{self, Sense}, terminal};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst}, Condvar, Mutex, RwLock};
+use std::sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst}, Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 7117;
@@ -31,7 +31,7 @@ const CROWD: usize = 64;
 const BODY: usize = 1 << 28;
 const HEAD: u64 = 16 * 1024;
 
-pub struct Service { disk: RwLock<Disk>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize, asked: AtomicU64, bell: (Mutex<()>, Condvar), focus: Duration }
+pub struct Service { disk: RwLock<Disk>, sense: Mutex<Option<Arc<Sense>>>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize, asked: AtomicU64, bell: (Mutex<()>, Condvar), focus: Duration }
 
 struct Ask { method: String, path: String, query: Vec<(String, String)>, body: Vec<u8> }
 struct Reply { code: u16, kind: &'static str, body: Vec<u8> }
@@ -44,7 +44,7 @@ impl Service {
         let dir = disk.dir().canonicalize().unwrap_or_else(|_| disk.dir().into());
         // Досчитанное из журнала ещё не в снимке.
         let dirty = AtomicU64::new((disk.replayed > 0) as u64);
-        Service { disk: RwLock::new(disk), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0), asked: AtomicU64::new(0), bell: (Mutex::new(()), Condvar::new()), focus: FOCUS }
+        Service { disk: RwLock::new(disk), sense: Mutex::new(None), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0), asked: AtomicU64::new(0), bell: (Mutex::new(()), Condvar::new()), focus: FOCUS }
     }
     /// Сколько тишины до сна.
     pub fn focus(mut self, t: Duration) -> Self { self.focus = t; self }
@@ -96,6 +96,7 @@ impl Service {
                     // Пока брали замки, могли принять новое.
                     if self.dirty.load(SeqCst) == self.saved.load(SeqCst) && disk.settled() { if let Err(e) = disk.rest() { eprintln!("сон не удался: {e}") } }
                 }
+                if let Ok(mut s) = self.sense.lock() { *s = None }
                 asleep = true;
             }
             let Ok(bell) = self.bell.0.lock() else { return };
@@ -119,6 +120,25 @@ impl Service {
         Ok(())
     }
 
+    /// Чутьё лежит в файле и поднимается, когда о нём вспомнили.
+    fn sense(&self) -> Result<Option<Arc<Sense>>, Error> {
+        let mut s = self.sense.lock().map_err(|_| Error::Damaged("прежняя запись сорвалась"))?;
+        if s.is_none() { *s = Sense::load(&self.dir.join(sense::FILE))?.map(Arc::new) }
+        Ok(s.clone())
+    }
+    /// Пока чутьё учится, вопросы отвечаются, приём ждёт.
+    fn learn(&self) -> Reply {
+        let Ok(_one) = self.writer.lock() else { return lost(()) };
+        // Испорченный файл не мешает: учёба начнётся с начала.
+        let old = self.sense().ok().flatten().unwrap_or_default();
+        let new = match self.disk.read() { Ok(d) => old.learn(&d.mem, 1.0, |_, _, _| ()), Err(e) => return lost(e) };
+        if new.is_empty() { return fail(400, "учиться не на чем: нужен связный текст от двух тысяч слов") }
+        if let Err(e) = new.save(&self.dir.join(sense::FILE)) { return fail(500, &e.to_string()) }
+        let r = json(200, format!("{{\"texts\":{},\"knows\":{}}}", new.learned.len(), new.len()));
+        if let Ok(mut s) = self.sense.lock() { *s = Some(Arc::new(new)) }
+        r
+    }
+
     fn talk(&self, c: &mut TcpStream) {
         let _ = c.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = c.set_write_timeout(Some(Duration::from_secs(30)));
@@ -131,7 +151,7 @@ impl Service {
         let cmd = a.path.trim_matches('/');
         match cmd {
             "" => match self.disk.read() { Ok(d) => json(200, api::about(&d.mem, &self.dir.to_string_lossy())), Err(e) => lost(e) },
-            "read" | "reread" | "save" | "stop" | "terminal" if !post => fail(405, "нужен POST"),
+            "read" | "reread" | "learn" | "save" | "stop" | "terminal" if !post => fail(405, "нужен POST"),
             "read" => {
                 let Some(name) = get("name").filter(|n| !n.is_empty()) else { return fail(400, "нужно имя: /read?name=книга.txt") };
                 let kind = match get("as") { None => None, Some(k) => match kinds::by_name(k) { Some(k) => Some(k), None => return fail(400, "не знаю такого типа данных") } };
@@ -157,13 +177,27 @@ impl Service {
                 drop(one);
                 match self.save() { Ok(()) => json(200, format!("{{\"pieces\":{n}}}")), Err(e) => fail(500, &e.to_string()) }
             }
+            "learn" => self.learn(),
+            "path" => {
+                let (Some(from), Some(goal)) = (get("from"), get("goal")) else { return fail(400, "нужны начало и цель: /path?from=…&goal=…") };
+                match self.disk.read() { Ok(d) => json(200, api::path(&d.mem, from, goal)), Err(e) => lost(e) }
+            }
+            "weigh" => {
+                let text = String::from_utf8_lossy(&a.body);
+                let v: Vec<&str> = a.query.iter().filter(|x| x.0 == "v").map(|x| x.1.as_str()).chain(text.lines().filter(|l| !l.trim().is_empty())).collect();
+                let Some(goal) = get("goal").filter(|_| !v.is_empty()) else { return fail(400, "нужны цель и варианты: /weigh?goal=…&v=…&v=… или варианты строками в теле") };
+                let s = match self.sense() { Ok(s) => s, Err(e) => return fail(500, &e.to_string()) };
+                match self.disk.read() { Ok(d) => json(200, api::weigh(&d.mem, s.as_deref(), goal, &v)), Err(e) => lost(e) }
+            }
             "save" => match self.save() { Ok(()) => json(200, "{}"), Err(e) => fail(500, &e.to_string()) },
             "stop" => match self.save() { Ok(()) => { self.stop.store(true, SeqCst); json(200, "{}") } Err(e) => fail(500, &e.to_string()) },
             "terminal" => {
                 let mut w = std::str::from_utf8(&a.body).unwrap_or("").split('\0').map(String::from);
                 let cmd = w.next().unwrap_or_default();
+                let w: Vec<String> = w.collect();
+                let s = if cmd == "weigh" { match self.sense() { Ok(s) => s, Err(e) => return fail(500, &e.to_string()) } } else { None };
                 match self.disk.read() {
-                    Ok(d) => match terminal::answer(&d.mem, &cmd, &w.collect::<Vec<_>>()) {
+                    Ok(d) => match terminal::answer(&d.mem, &cmd, &w).or_else(|| terminal::toward(&d.mem, s.as_deref(), &cmd, &w)) {
                         Some(t) => Reply { code: 200, kind: "text/plain; charset=utf-8", body: t.into() },
                         None => fail(404, "не знаю такой команды"),
                     },

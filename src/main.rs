@@ -2,14 +2,15 @@
 //! кто: программа для терминала;
 //! принимает: папку памяти, команду и её слова;
 //! отдаёт: текст на экран;
-//! зовёт: api, disk, kinds, passport, serve, terminal;
-//! меняет: файлы в папке памяти (`read`, `reread`); если работает служба, просит об этом её;
+//! зовёт: api, disk, kinds, passport, sense, serve, terminal;
+//! меняет: файлы в папке памяти (`read`, `reread`, `learn`); если работает служба, просит об этом её;
 //! не делает: не решает, как резать и искать: только зовёт память и печатает;
 //! при замене: свободно: на память и другие модули не влияет.
-use axmv2::{api, disk::Disk, kinds, serve, terminal};
+use axmv2::{api, disk::Disk, kinds, sense::{self, Sense}, serve, terminal};
 use std::time::Instant;
 
 const HELP: &str = "axmv2 <папка> read [--as self|games|dense|json|words] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>
+axmv2 <папка> path <начало> <цель> | weigh <цель> <варианты…> | learn
 axmv2 <папка> serve [порт] | stop | unit
 axmv2 guide | passport [модуль] | version";
 
@@ -44,7 +45,7 @@ fn main() {
     }
     if a.len() < 2 { die(HELP) }
     let (dir, cmd, rest) = (&a[0], a[1].as_str(), &a[2..]);
-    if !["read", "ask", "shelves", "make", "reread", "new", "serve", "stop", "unit"].contains(&cmd) { die(format!("не знаю такой команды: {cmd}\n{HELP}")) }
+    if !["read", "ask", "shelves", "make", "reread", "new", "path", "weigh", "learn", "serve", "stop", "unit"].contains(&cmd) { die(format!("не знаю такой команды: {cmd}\n{HELP}")) }
     if cmd == "unit" { return unit(dir, rest) }
     match (serve::Client::find(dir), cmd) {
         (Some(s), "serve") => println!("служба уже работает: http://{}", s.at()),
@@ -97,6 +98,19 @@ fn local(dir: &str, cmd: &str, rest: &[String]) {
             println!("перечитано кусков: {} ({:?})", d.mem.pieces.len(), t.elapsed());
             if let Err(e) = d.checkpoint() { die(e) }
         }
+        "learn" => {
+            let t = Instant::now();
+            let path = d.dir().join(sense::FILE);
+            let old = Sense::load(&path).unwrap_or_else(|e| { eprintln!("{e}; учусь с начала"); None }).unwrap_or_default();
+            let new = old.learn(&d.mem, 1.0, |k, n, _| eprintln!("круг {k} из {n}"));
+            if new.is_empty() { die("учиться не на чем: нужен связный текст от двух тысяч слов") }
+            new.save(&path).unwrap_or_else(|e| die(e));
+            println!("чутьё училось на текстах: {}, знает слов и частей: {} ({:?})", new.learned.len(), new.len(), t.elapsed());
+        }
+        "path" | "weigh" => {
+            let s = if cmd == "weigh" { Sense::load(&d.dir().join(sense::FILE)).unwrap_or_else(|e| die(e)) } else { None };
+            if let Some(t) = terminal::toward(&d.mem, s.as_ref(), cmd, rest) { say(&t) }
+        }
         _ => if let Some(t) = terminal::answer(&d.mem, cmd, rest) { say(&t) },
     }
 }
@@ -119,6 +133,7 @@ fn remote(s: &serve::Client, cmd: &str, rest: &[String]) {
             if bad { std::process::exit(1) }
         }
         "stop" => { ask("stop", &[]).unwrap_or_else(|e| die(e)); println!("память сохранена, служба остановлена") }
+        "learn" => { let r = ask("learn", &[]).unwrap_or_else(|e| die(e)); println!("чутьё выучилось: {r}") }
         "reread" => { ask("reread", &[]).unwrap_or_else(|e| die(e)); println!("память перечитала себя") }
         _ => say(&ask("terminal", [&[cmd.to_string()], rest].concat().join("\0").as_bytes()).unwrap_or_else(|e| die(e))),
     }

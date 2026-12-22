@@ -23,6 +23,8 @@ const SAMPLE: usize = 6_000_000;
 /// На скольких словах учится искалка частей. Меньший кусок дополняется уже
 /// известными словами с теми же границами.
 const CLASS: usize = 30_000;
+/// Когда собирают вокруг одного слова, половины ищутся во всех словах.
+const CLASS_ASKED: usize = 300_000;
 /// Самое длинное слово в сплошном письме, в знаках.
 const DENSE_LONG: usize = 8;
 
@@ -172,7 +174,7 @@ impl Memory {
         // по новому окнами, поэтому её цена зависит от куска, а не от всей памяти.
         let types = self.types();
         let words = !edges.is_empty() && dense.is_none();
-        let (class, fresh) = if words { self.class(start, end, ri) } else { (vec![], 0) };
+        let (class, fresh) = if words { self.class(start, end, ri, CLASS) } else { (vec![], 0) };
         self.rules[ri].debt += fresh;
         let relearn = words && fresh > 0 && self.rules[ri].debt as usize * 10 >= class.len();
         if relearn {
@@ -252,7 +254,7 @@ impl Memory {
     fn choose_rule(&mut self, sr: SignRule, signs: &[Id], kind: u8) -> usize {
         let near = self.near_rule(&sr, signs, kind);
         if signs.len() < 60_000 { if let Some((i, c)) = near { if c > 0.9 { return i } } }
-        let mut edges = if kind == kinds::DENSE { vec![] } else { seek_borders::learn(&signs[..signs.len().min(SAMPLE)]) };
+        let mut edges = if matches!(kind, kinds::DENSE | kinds::LIST) { vec![] } else { seek_borders::learn(&signs[..signs.len().min(SAMPLE)]) };
         let mut met = vec![false; self.store.len()];
         signs.iter().for_each(|&s| met[s as usize] = true);
         let seen: Vec<Id> = (0..met.len() as Id).filter(|&i| met[i as usize]).collect();
@@ -280,7 +282,7 @@ impl Memory {
     pub fn is_word(&self, id: Id) -> bool { id != NONE && (self.store.on(id, WORD) || !self.store.on(id, GAP)) }
 
     /// Слова нового куска и, если их мало, недавние слова с теми же границами.
-    fn class(&self, start: usize, end: usize, ri: usize) -> (Vec<Id>, u32) {
+    fn class(&self, start: usize, end: usize, ri: usize, cap: usize) -> (Vec<Id>, u32) {
         let mut have = HashSet::new();
         let mut out = vec![];
         let fits = |w: Id| w != NONE && self.store.on(w, WORD) && !self.store.on(w, SIGN) && self.store.body(w).len() <= 200
@@ -290,11 +292,13 @@ impl Memory {
         let mine = &self.rules[ri];
         'all: for p in self.pieces.iter().rev() {
             let r = &self.rules[p.rule as usize];
-            if r.kind != mine.kind || r.signs != mine.signs || r.edges.first() != mine.edges.first() { continue }
-            for &w in &self.row[p.start as usize..p.end as usize] {
-                if out.len() >= CLASS { break 'all }
-                if fits(w) && have.insert(w) { out.push(w) }
-            }
+            if !kinds::akin(r.kind, mine.kind) || r.signs != mine.signs || r.edges.first() != mine.edges.first() { continue }
+            if out.len() >= cap { break 'all }
+            let new: Vec<Id> = self.row[p.start as usize..p.end as usize].iter().copied().filter(|&w| fits(w) && have.insert(w)).collect();
+            // Кусок, который не входит целиком, берётся равномерно: в словаре
+            // первые слова это одна буква, а не весь язык.
+            let room = cap - out.len();
+            if new.len() <= room { out.extend(new) } else { out.extend((0..room).map(|i| new[i * new.len() / room])) }
         }
         (out, fresh)
     }
@@ -713,7 +717,7 @@ impl Memory {
     /// собирается всё. Собранное в память не пишется.
     pub fn variants(&self, rule: usize, of: Option<&[Id]>, top: usize) -> Vec<Variant> {
         if self.rules[rule].edges.is_empty() || self.rules[rule].kind == kinds::DENSE { return vec![] }
-        let words: Vec<&[Id]> = self.class(0, 0, rule).0.into_iter().map(|w| self.store.body(w)).collect();
+        let words: Vec<&[Id]> = self.class(0, 0, rule, if of.is_some() { CLASS_ASKED } else { CLASS }).0.into_iter().map(|w| self.store.body(w)).collect();
         let have: HashSet<&[Id]> = words.iter().copied().collect();
         let mut num: HashMap<&[Id], u32> = HashMap::new();
         let mut half: Vec<&[Id]> = vec![];
@@ -744,6 +748,7 @@ impl Memory {
         self.variants(r, Some(self.store.body(id)), top).into_iter().filter(|v| v.score >= assemble::WEAK).collect()
     }
     /// Собрала бы память это слово сама? Спрашивают о слове, которого не было.
+    /// Ниже `assemble::WEAK` сборка возможна, но ответом «складывается» не служит.
     pub fn would_make(&self, word: &[u8]) -> Option<Variant> {
         let sr = seek_signs::learn(word);
         let mut w: Vec<Id> = vec![];
@@ -751,7 +756,7 @@ impl Memory {
         if w.contains(&NONE) || w.len() < assemble::HEAD { return None }
         let mut tried: Vec<&[Id]> = vec![];
         for (i, r) in self.rules.iter().enumerate().rev() {
-            if r.kind != kinds::SELF || !w.iter().all(|s| r.seen.binary_search(s).is_ok()) || tried.contains(&&r.edges[..]) { continue }
+            if !kinds::akin(r.kind, kinds::SELF) || !w.iter().all(|s| r.seen.binary_search(s).is_ok()) || tried.contains(&&r.edges[..]) { continue }
             tried.push(&r.edges);
             if let Some(v) = self.variants(i, Some(&w), usize::MAX).into_iter().find(|v| v.bytes == word) { return Some(v) }
         }
@@ -762,7 +767,7 @@ impl Memory {
         let Some(rule) = self.rule_of(id) else { return vec![] };
         let gap = self.rules[rule].edges.first().copied();
         let mut pairs = vec![];
-        for p in self.pieces.iter().rev().filter(|p| self.rules[p.rule as usize].edges.first().copied() == gap && self.rules[p.rule as usize].kind == self.rules[rule].kind) {
+        for p in self.pieces.iter().rev().filter(|p| self.rules[p.rule as usize].edges.first().copied() == gap && kinds::akin(self.rules[p.rule as usize].kind, self.rules[rule].kind)) {
             if pairs.len() > WINDOW { break }
             for q in p.start as usize..p.end as usize {
                 let (Some(&g), Some(&b)) = (self.row.get(q + 1), self.row.get(q + 2)) else { continue };

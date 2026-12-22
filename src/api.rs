@@ -139,7 +139,7 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
                     let mut all = vec![];
                     let mut tried: Vec<&[Id]> = vec![];
                     for (i, r) in m.rules.iter().enumerate().rev() {
-                        if r.kind != kinds::SELF || tried.contains(&&r.edges[..1.min(r.edges.len())]) { continue }
+                        if !kinds::akin(r.kind, kinds::SELF) || tried.contains(&&r.edges[..1.min(r.edges.len())]) { continue }
                         tried.push(&r.edges[..1.min(r.edges.len())]);
                         all.extend(m.variants(i, None, 60));
                     }
@@ -149,7 +149,15 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
                 }
             }
         }
-        "could" => match m.would_make(arg) {
+        "phrases" => match std::str::from_utf8(arg).ok().and_then(|t| t.parse::<Id>().ok()).filter(|&i| (i as usize) < m.store.len()) {
+            Some(id) => list(m.phrases(id, 12), |s| {
+                let [l, j, r] = m.spliced_text(&s);
+                let of = |p: u32| q(&m.pieces[m.piece_at(p)].name);
+                format!("{{\"left\":{},\"joint\":{},\"right\":{},\"a\":{},\"b\":{},\"sure\":{}}}", q(&l), q(&j), q(&r), of(s.left.0), of(s.right.0), s.score >= crate::splice::SURE)
+            }),
+            None => "[]".into(),
+        },
+        "could" => match m.would_make(arg).filter(|v| v.score >= crate::assemble::WEAK) {
             Some(v) => format!("{{\"head\":{},\"tail\":{},\"like\":{},\"sure\":{}}}", q(&show(&v.head)), q(&show(&v.tail)), q(&show(&v.like)), v.score >= crate::assemble::SURE),
             None => "{}".into(),
         },

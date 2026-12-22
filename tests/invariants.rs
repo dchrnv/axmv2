@@ -239,3 +239,50 @@ fn missing_forms_are_assembled_and_not_stored() {
     assert!(m.would_make("камендорог".as_bytes()).is_none());
     assert_eq!(m.save(), was);
 }
+
+#[test]
+fn a_sorted_word_set_is_cut_into_words() {
+    use axmv2::kinds::{detect, LIST, SELF};
+    let stems = ["камен", "камеш", "камин", "капел", "капус", "карав", "караул", "карма", "картин", "карто", "каска", "кастр", "катал", "катер", "каток", "качел", "кашта", "каюта", "квадр", "кварт", "кедр", "кефир", "кисел", "китай"];
+    let t: String = stems.iter().map(|s| format!("{s}ный, {s}ного, {s}ному\n")).collect();
+    assert_eq!(detect(t.as_bytes()), LIST);
+    assert_eq!(detect("Мой дядя самых честных правил, когда не в шутку занемог.\n".repeat(30).as_bytes()), SELF);
+    let mut m = Memory::new();
+    m.ingest("набор", t.as_bytes()).unwrap();
+    assert_eq!(m.piece_bytes(&m.pieces[0]), t.as_bytes());
+    let id = m.read("караулному".as_bytes())[0].id.unwrap();
+    assert!(m.store.on(id, WORD));
+    // Слова набора служат обычному тексту.
+    assert!(axmv2::kinds::akin(SELF, LIST));
+}
+
+#[test]
+fn phrases_are_spliced_from_two_and_not_stored() {
+    let who = ["Старый мастер", "Молодой капитан", "Усталый путник", "Весёлый музыкант", "Строгий учитель", "Седой рыбак"];
+    let end = ["красивую лодку", "далёкую звезду", "забытую песню", "широкую дорогу", "холодную воду", "зелёную рощу"];
+    let mut t = String::new();
+    for i in 0..6 { t += &format!("{} каждое утро видел {} у берега\n", who[i], end[i]) }
+    // Обычный текст вокруг: слова в разном порядке, строка кончается разными словами.
+    let w = ["ветер", "море", "лес", "город", "зима", "птица", "камень", "огонь", "снег", "поле", "мост", "дом", "сад", "река", "гора", "туман", "парус", "волна", "окно", "тень"];
+    let mut r = 7usize;
+    for _ in 0..400 {
+        let mut line = vec![];
+        for _ in 0..6 { r = (r * 1_103_515_245 + 12_345) % 2_147_483_648; line.push(w[(r >> 16) % w.len()]) }
+        t += &(line.join(" ") + "\n");
+    }
+    let mut m = Memory::new();
+    m.ingest("текст", t.as_bytes()).unwrap();
+    let was = m.save();
+    let id = m.read("мастер".as_bytes())[0].id.unwrap();
+    let v = m.phrases_from(id, 10, 0.0);
+    assert!(!v.is_empty());
+    for s in &v {
+        let whole = m.spliced_text(s).concat();
+        assert!(whole.contains("мастер"), "{whole}");
+        assert!(!t.contains(whole.trim()), "{whole}");
+        // Обе половины бывшие: вместе с серединой каждая стоит в тексте.
+        let [l, j, r] = m.spliced_text(s);
+        assert!(t.contains(&format!("{l}{j}")) && t.contains(&format!("{j}{r}")), "{l}|{j}|{r}");
+    }
+    assert_eq!(m.save(), was);
+}

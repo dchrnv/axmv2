@@ -10,7 +10,8 @@ pub const SELF: u8 = 0;
 pub const GAMES: u8 = 1;
 pub const DENSE: u8 = 2;
 pub const JSON: u8 = 3;
-pub const ALL: [(u8, &str, &str); 4] = [(SELF, "self", "сама"), (GAMES, "games", "партии"), (DENSE, "dense", "сплошное письмо"), (JSON, "json", "JSON")];
+pub const LIST: u8 = 4;
+pub const ALL: [(u8, &str, &str); 5] = [(SELF, "self", "сама"), (GAMES, "games", "партии"), (DENSE, "dense", "сплошное письмо"), (JSON, "json", "JSON"), (LIST, "words", "набор слов")];
 
 pub fn by_name(s: &str) -> Option<u8> { ALL.iter().find(|k| k.1 == s || k.2 == s).map(|k| k.0) }
 pub fn title(k: u8) -> &'static str { ALL.iter().find(|x| x.0 == k).map_or("?", |x| x.2) }
@@ -21,9 +22,12 @@ pub fn borders(kind: u8) -> &'static str {
         GAMES => " \n\r\t.,;:\"[](){}",
         DENSE => " \n\r\t\u{3000}。，、；：？！﹔﹐﹕﹖﹗「」『』（）《》〈〉【】〔〕“”‘’…—·.,;:?!()[]\"",
         JSON => " \n\r\t\"{}[],:",
+        LIST => " \n\r\t,;:—–()",
         _ => "",
     }
 }
+/// Обычный текст и набор слов хранят слова одного рода и учатся друг у друга.
+pub fn akin(a: u8, b: u8) -> bool { a == b || matches!((a, b), (SELF, LIST) | (LIST, SELF)) }
 
 /// Записи JSON, которые стоят на месте одного знака: сама запись и знак.
 const ESCAPES: [(&[u8; 2], u8); 8] = [(b"\\n", b'\n'), (b"\\\"", b'"'), (b"\\\\", b'\\'), (b"\\/", b'/'), (b"\\t", b'\t'), (b"\\r", b'\r'), (b"\\b", 8), (b"\\f", 12)];
@@ -75,6 +79,7 @@ pub fn detect(bytes: &[u8]) -> u8 {
     let Ok(t) = std::str::from_utf8(&bytes[..cut]) else { return SELF };
     if games(t) { return GAMES }
     if t.trim_start().starts_with(['{', '[']) && t.matches("\":").count() >= 3 { return JSON }
+    if list(t) { return LIST }
     let (mut wide, mut space, mut all) = (0, 0, 0);
     for c in t.chars() {
         if c == '\n' || c == '\r' { continue }
@@ -106,4 +111,22 @@ fn games(t: &str) -> bool {
         if ok { moves += 1 }
     }
     moves >= 3 && moves * 60 > t.len() / 4
+}
+
+/// Набор слов: короткие строки из одних букв, слова и формы через запятую или
+/// тире. Порядок в таком списке предсказуем, и слепая искалка границ в нём
+/// слепнет: соседние строки начинаются одинаково.
+fn list(t: &str) -> bool {
+    let (mut rows, mut good, mut bits, mut words) = (0, 0, 0, 0);
+    for l in t.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        rows += 1;
+        if !l.chars().all(|c| c.is_alphabetic() || " ,;—–-()'’".contains(c)) { continue }
+        let (mut b, mut w) = (0, 0);
+        for q in l.split([',', ';', '—', '–', '(', ')']) {
+            let n = q.split_whitespace().count();
+            if n > 0 { b += 1; w += n }
+        }
+        if b > 0 && w <= b * 2 + 1 { good += 1; bits += b; words += w }
+    }
+    rows >= 20 && good * 10 >= rows * 8 && words * 10 <= bits * 18
 }

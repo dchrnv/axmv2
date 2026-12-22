@@ -31,6 +31,7 @@ nav a[aria-current=page]{background:color-mix(in srgb,var(--word) 20%,transparen
 [hidden]{display:none!important}
 .new{background:none;border:2px dashed color-mix(in srgb,var(--part) 70%,transparent)}.new.weak{border-color:color-mix(in srgb,var(--part) 30%,transparent);color:var(--soft)}
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.seg button{background:color-mix(in srgb,var(--ink) 8%,transparent);border-radius:16px;min-height:48px;padding:8px 10px}.seg [aria-checked=true]{background:var(--word);color:var(--card);font-weight:500}
+.woven{margin:0;padding:12px 0;line-height:1.55;overflow-wrap:anywhere}.woven+.woven{border-top:1px solid color-mix(in srgb,currentColor 14%,transparent)}.woven.unsure{opacity:.78}.woven mark{background:color-mix(in srgb,var(--word,#7a8fb8) 26%,transparent);color:inherit;border-radius:7px;padding:1px 4px}.woven small{display:block;margin-top:4px;opacity:.7;font-size:.86em}
 </style></head><body>
 <main>
 <section id="rack">
@@ -71,7 +72,7 @@ nav a[aria-current=page]{background:color-mix(in srgb,var(--word) 20%,transparen
 
 <section id="feed" hidden>
 <h1>Прочитать</h1><p class="lead">Дай любой файл: книгу, код, партии, картинку. Всё остаётся в этом телефоне.</p>
-<div class="card"><h2>Что это за данные</h2><div class="seg" id="kinds" role="radiogroup" aria-label="Тип данных"><button role="radio" data-kind="" aria-checked="true">Само поймёт</button><button role="radio" data-kind="games" aria-checked="false">Партии</button><button role="radio" data-kind="dense" aria-checked="false">Без пробелов</button><button role="radio" data-kind="json" aria-checked="false">JSON</button><button role="radio" data-kind="self" aria-checked="false">Без подсказок</button></div><p class="soft" style="margin:12px 0 0">Обычно трогать не нужно. Партии это шахматы и го, без пробелов пишут по-китайски и по-японски, в JSON часто хранят код.</p></div>
+<div class="card"><h2>Что это за данные</h2><div class="seg" id="kinds" role="radiogroup" aria-label="Тип данных"><button role="radio" data-kind="" aria-checked="true">Само поймёт</button><button role="radio" data-kind="games" aria-checked="false">Партии</button><button role="radio" data-kind="dense" aria-checked="false">Без пробелов</button><button role="radio" data-kind="json" aria-checked="false">JSON</button><button role="radio" data-kind="words" aria-checked="false">Набор слов</button><button role="radio" data-kind="self" aria-checked="false">Без подсказок</button></div><p class="soft" style="margin:12px 0 0">Обычно трогать не нужно. Партии это шахматы и го, без пробелов пишут по-китайски и по-японски, в JSON часто хранят код, набор слов это словарь или список.</p></div>
 <div class="card row"><button class="go" id="pick">Выбрать файл</button><button class="plain" id="wipe">Начать с пустой памяти</button><input type="file" id="file" multiple hidden></div>
 <div class="card"><h2>Или вставь текст</h2><textarea id="paste" aria-label="Текст для чтения"></textarea><div class="row" style="margin-top:12px"><button class="go" id="eat">Прочитать</button></div></div>
 <p id="fstatus" role="status" style="margin-top:14px"></p>
@@ -160,6 +161,14 @@ function wires(){
 new ResizeObserver(wires).observe($('wall'));
 const quote=p=>`<div class="card"><p style="margin:0;overflow-wrap:anywhere;white-space:pre-wrap">${esc(p.a)}<mark>${esc(p.hit)}</mark>${esc(p.b)}</p><p class="soft" style="margin:8px 0 0;font-size:16px">${esc(p.piece)}, ${Math.round(p.pct)}% от начала</p></div>`;
 const made=v=>`<div class="chips">${v.map(x=>`<span class="chip new ${x.sure?'':'weak'}">${esc(x.head)}<small style="margin:0 2px">+</small>${esc(x.tail||'…')}</span>`).join('')}</div>`;
+const flat=t=>esc(t.replace(/\s+/g,' '));
+async function weave(id,b){
+  b.disabled=true;b.textContent='Собираю…';
+  const {out:r}=await run('phrases',String(id)),box=b.parentNode;
+  box.innerHTML='<h2>Собранные фразы</h2>'+(r.length?`<p class="soft">Таких фраз в прочитанном не было. Каждая сложена из двух: начало одной, конец другой. Выделена общая середина, на ней стык.</p>`
+   +r.map(x=>`<p class="woven${x.sure?'':' unsure'}">${flat(x.left)}<mark>${flat(x.joint)}</mark>${flat(x.right)}${x.a!=x.b?`<small>${esc(x.a)} + ${esc(x.b)}</small>`:''}</p>`).join('')
+   :'<p class="soft" style="margin:0">Вокруг этого слова не нашлось двух фраз с общей серединой. Чем больше прочитано, тем их больше.</p>');
+}
 async function build(id,b){
   b.disabled=true;b.textContent='Собираю…';
   const {out:r}=await run('made',String(id)),box=b.parentNode;
@@ -172,12 +181,14 @@ function links(){
   $('links').innerHTML=`<p style="margin:14px 4px 0">${seen}${t.roles.length>1?` Стоит сразу на полках: ${t.roles.map(r=>names[r].toLowerCase()).join(', ')}. Вещь при этом одна.`:''}${t.hint?' Найдена по подсказке типа данных.':''}</p>`
   +g('Родня',t.kin,'Та же основа. Память вывела это сама.')+g('Двойник',t.twin,'Слова живут и с тем знаком, и с этим.')
   +(t.k=='word'&&t.signs.length>2?`<div class="card"><h2>Чего ещё не было</h2><p class="soft">Память может сложить новые формы из известных частей.</p><button class="go" data-make="${+t.id}">Собрать</button></div>`:'')
+  +(t.k=='word'&&t.total>1?`<div class="card"><h2>Новые фразы с этим словом</h2><p class="soft">Память сложит их из прочитанных.</p><button class="go" data-weave="${+t.id}">Собрать фразы</button></div>`:'')
   +g('Куда входит, слова',t.words)+g('Куда входит, связки',t.phrases)
   +g('Рядом',t.near,'Чаще, чем вышло бы случайно.')+g('На том же месте',t.instead,'Слова, которые бывают между теми же соседями.')
   +g('Перед ней',t.prev)+g('После неё',t.next)
   +(t.places.length?`<h2 style="margin:24px 4px 0">Где стоит</h2>`+t.places.map(quote).join(''):'');
 }
 document.addEventListener('click',e=>{
+  const wv=e.target.closest('[data-weave]');if(wv){weave(wv.dataset.weave,wv);return}
   const mk=e.target.closest('[data-make]');if(mk){build(mk.dataset.make,mk);return}
   const b=e.target.closest('[data-id],[data-si],[data-sub]');if(!b)return;
   if(b.dataset.si!=null){const i=+b.dataset.si,w=sub||top0;if(i==si&&w.signs[i])show(w.signs[i].id);else{si=i;rack()}return}
@@ -288,12 +299,14 @@ dl('types',[
 ['Партии','К найденному добавлены известные границы: точка, скобки, кавычки, перенос строки.'],
 ['Без пробелов','Известны только знаки препинания. Слова между ними память находит сама. На размеченном китайском тексте верно вырезано 73 % слов, раньше 7 %.'],
 ['JSON','Запись вроде \\n или \\" внутри обёртки это один знак, как русская буква из двух байтов. Код внутри читается как код, а файл возвращается прежним. Вопрос можно задать обычным кодом, без обёртки.'],
+['Набор слов','Словарь или список: короткие строки, слова и формы через запятую. По алфавиту всё предсказуемо, и слепой поиск границ там слепнет, поэтому они известны заранее. Слова набора служат обычному тексту.'],
 ['Как выбирается','По содержимому. Можно поправить на вкладке «Читать». Вещь, найденная по подсказке, помечена.']]);
 dl('asm',[
 ['Как','Начала и концы слов образуют таблицу. Если похожие начала берут ещё один конец, а это не берёт, в таблице дыра. Её и заполняет сборка.'],
 ['Проверка','Последнюю пятую часть книги прятали. Настройка сделана на «Гите», проверка на Зайцеве. Настоящими по словарю оказались 95 % первой тысячи собранных слов, наугад 9 %.'],
 ['Собрано заранее','Из 4 031 нового слова в спрятанной части 1 051 память сложила до того, как увидела.'],
 ['Пары слов','Тот же узел складывает соседей: «трудно достичь», «должны сосредоточить». У Зайцева в остальных текстах нашлось 26 % первой тысячи, наугад 4 %.'],
+['Целые фразы','Берутся две фразы с общей серединой: начало одной, конец другой. Чем больше похожи слова рядом с серединой, тем вернее стык. В непрочитанных текстах место стыка нашлось в 4–8 случаях из ста, у случайной склейки меньше чем в одном.'],
 ['Где лежит','Нигде. Собранное не смешивается с прочитанным и в память не пишется.']]);
 dl('gem',[
 ['1. Массивы и целостность','Сделано. Все проверки стоят до первой записи, дубликат ищется до рождения, номера по 32 бита.'],
@@ -304,7 +317,7 @@ dl('gem',[
 $('todo').innerHTML=['Фокус и цель.','Отметка странного: слова, у которого пока нет родни.','Сборка с приставкой: пока меняется только конец слова.','Малый текст без опыта память режет грубо. Границы становятся точными примерно с 20–30 тысяч знаков.','Повторы ищутся в окне: в новом куске и двух миллионах звеньев перед ним. Уже известные связки узнаются везде.','Слово без родни режется криво: «память» здесь распалась на «п», «а», «м», «ять». У «пустоты» родня есть, и основа найдена верно.','Звук и картинку она режет как байты. Своего алфавита для них нет.','Это поиск и узнавание. Рассуждать она не умеет.'].map(x=>`<li>${x}</li>`).join('');
 
 // ---------- начало ----------
-const ENGINE='0.3.0';
+const ENGINE='0.5.0';
 route();
 (async()=>{
   let snap=null;try{snap=await db(s=>s.get('snap'))}catch{}

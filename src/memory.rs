@@ -92,6 +92,23 @@ pub fn fnv(b: &[u8]) -> u64 { b.iter().fold(0xcbf29ce484222325, |h, &x| (h ^ x a
 
 impl Default for Memory { fn default() -> Self { Self::new() } }
 
+/// Слова, разрезанные всеми способами на начало и конец.
+struct Table<'a> { num: HashMap<&'a [Id], u32>, half: Vec<&'a [Id]>, pairs: Vec<(u32, u32)> }
+impl<'a> Table<'a> {
+    fn new(words: impl Iterator<Item = &'a [Id]>) -> Self {
+        let mut t = Table { num: HashMap::new(), half: vec![], pairs: vec![] };
+        for w in words {
+            for k in assemble::HEAD..=w.len() {
+                if w.len() - k > assemble::TAIL { continue }
+                let mut id = |x| *t.num.entry(x).or_insert_with(|| { t.half.push(x); t.half.len() as u32 - 1 });
+                let pair = (id(&w[..k]), id(&w[k..]));
+                t.pairs.push(pair);
+            }
+        }
+        t
+    }
+}
+
 impl Memory {
     pub fn new() -> Self {
         Memory {
@@ -726,16 +743,7 @@ impl Memory {
         if self.rules[rule].edges.is_empty() || self.rules[rule].kind == kinds::DENSE { return vec![] }
         let words: Vec<&[Id]> = self.class(0, 0, rule, if of.is_some() { CLASS_ASKED } else { CLASS }).0.into_iter().map(|w| self.store.body(w)).collect();
         let have: HashSet<&[Id]> = words.iter().copied().collect();
-        let mut num: HashMap<&[Id], u32> = HashMap::new();
-        let mut half: Vec<&[Id]> = vec![];
-        let mut pairs = vec![];
-        for w in &words {
-            for k in assemble::HEAD..=w.len() {
-                if w.len() - k > assemble::TAIL { continue }
-                let mut id = |x| *num.entry(x).or_insert_with(|| { half.push(x); half.len() as u32 - 1 });
-                pairs.push((id(&w[..k]), id(&w[k..])));
-            }
-        }
+        let Table { num, half, pairs } = Table::new(words.iter().copied());
         let only: Option<HashSet<u32>> = of.map(|w| (assemble::HEAD..=w.len()).filter(|k| w.len() - k <= assemble::TAIL).filter_map(|k| num.get(&w[..k]).copied()).collect());
         let mut made: HashMap<Vec<Id>, (f32, f32, u32, u32, u32)> = HashMap::new();
         for h in holes(&pairs, &assemble::WORDS, only.as_ref()) {
@@ -756,18 +764,49 @@ impl Memory {
     }
     /// Собрала бы память это слово сама? Спрашивают о слове, которого не было.
     /// Ниже `assemble::WEAK` сборка возможна, но ответом «складывается» не служит.
-    pub fn would_make(&self, word: &[u8]) -> Option<Variant> {
-        let sr = seek_signs::learn(word);
-        let mut w: Vec<Id> = vec![];
-        seek_signs::cut(word, &sr, false, |b| w.push(self.store.find(&b.iter().map(|&x| x as Id).collect::<Vec<_>>()).unwrap_or(NONE)));
-        if w.contains(&NONE) || w.len() < assemble::HEAD { return None }
-        let mut tried: Vec<&[Id]> = vec![];
+    pub fn would_make(&self, word: &[u8]) -> Option<Variant> { self.would_make_all(&[word]).pop().unwrap() }
+    /// То же для многих слов сразу: таблица строится один раз на всех.
+    pub fn would_make_all(&self, words: &[&[u8]]) -> Vec<Option<Variant>> {
+        let cut: Vec<Vec<Id>> = words.iter().map(|word| {
+            let mut w: Vec<Id> = vec![];
+            seek_signs::cut(word, &seek_signs::learn(word), false, |b| w.push(self.store.find(&b.iter().map(|&x| x as Id).collect::<Vec<_>>()).unwrap_or(NONE)));
+            w
+        }).collect();
+        let mut out: Vec<Option<Variant>> = words.iter().map(|_| None).collect();
+        let mut tried: Vec<usize> = vec![];
         for (i, r) in self.rules.iter().enumerate().rev() {
-            if !kinds::akin(r.kind, kinds::SELF) || !w.iter().all(|s| r.seen.binary_search(s).is_ok()) || tried.contains(&&r.edges[..]) { continue }
-            tried.push(&r.edges);
-            if let Some(v) = self.variants(i, Some(&w), usize::MAX).into_iter().find(|v| v.bytes == word) { return Some(v) }
+            // У правил с одними знаками и одним разделителем класс слов общий.
+            let same = |q: &Rule| q.signs == r.signs && q.edges.first() == r.edges.first() && kinds::akin(q.kind, kinds::SELF);
+            if !kinds::akin(r.kind, kinds::SELF) || r.edges.is_empty() || tried.iter().any(|&t| same(&self.rules[t])) { continue }
+            tried.push(i);
+            let mine: Vec<&Rule> = self.rules.iter().filter(|q| same(q)).collect();
+            let ask: Vec<usize> = (0..cut.len()).filter(|&k| cut[k].len() >= assemble::HEAD && !cut[k].contains(&NONE)
+                && mine.iter().any(|q| cut[k].iter().all(|s| q.seen.binary_search(s).is_ok()))).collect();
+            if ask.is_empty() { continue }
+            let table = Table::new(self.class(0, 0, i, CLASS_ASKED).0.into_iter().map(|w| self.store.body(w)));
+            let mut want: HashMap<(u32, u32), usize> = HashMap::new();
+            for &k in &ask {
+                let w = &cut[k];
+                for h in assemble::HEAD..=w.len() {
+                    if w.len() - h > assemble::TAIL { continue }
+                    if let (Some(&x), Some(&y)) = (table.num.get(&w[..h]), table.num.get(&w[h..])) { want.insert((x, y), k); }
+                }
+            }
+            let only: HashSet<u32> = want.keys().map(|x| x.0).collect();
+            let mut made: HashMap<usize, (f32, f32, u32, u32, u32)> = HashMap::new();
+            for h in assemble::holes_at(&table.pairs, &assemble::WORDS, Some(&only), Some(&want)) {
+                let k = want[&(h.head, h.tail)];
+                if self.store.find(&cut[k]).is_some_and(|i| self.in_row(i)) { continue }
+                made.entry(k).and_modify(|x| x.1 += 1.0).or_insert((h.score, 1.0, h.head, h.tail, h.because));
+            }
+            for (k, x) in made {
+                let score = x.0 + assemble::AGREE * x.1.ln();
+                if out[k].as_ref().is_some_and(|v| v.score >= score) { continue }
+                let half = |i: u32| self.unsign(table.half[i as usize]);
+                out[k] = Some(Variant { bytes: words[k].to_vec(), head: half(x.2), tail: half(x.3), like: half(x.4), score });
+            }
         }
-        None
+        out
     }
     /// Что могло бы стоять сразу после слова, хотя ни разу не стояло.
     pub fn could_follow(&self, id: Id, top: usize) -> Vec<(Id, Id)> {

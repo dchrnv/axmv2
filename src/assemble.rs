@@ -38,7 +38,9 @@ pub struct Settings {
 }
 
 /// `only`: собирать лишь для этих начал; учится таблица всё равно на всех.
-pub fn holes(pairs: &[(u32, u32)], s: &Settings, only: Option<&HashSet<u32>>) -> Vec<Hole> {
+pub fn holes(pairs: &[(u32, u32)], s: &Settings, only: Option<&HashSet<u32>>) -> Vec<Hole> { holes_at(pairs, s, only, None) }
+/// `want`: отдавать лишь эти пустые места.
+pub fn holes_at(pairs: &[(u32, u32)], s: &Settings, only: Option<&HashSet<u32>>, want: Option<&HashMap<(u32, u32), usize>>) -> Vec<Hole> {
     let mut p = pairs.to_vec();
     p.sort_unstable();
     p.dedup();
@@ -83,7 +85,7 @@ pub fn holes(pairs: &[(u32, u32)], s: &Settings, only: Option<&HashSet<u32>>) ->
             // Молчание тоже довод: конец, которого рядом не бывает, тянет вниз.
             let quiet: f32 = ts.iter().filter(|&&e| !both[e as usize].contains_key(&t)).map(|&e| (s.prior / (n[e as usize] + s.prior)).ln()).sum();
             let score = (n[t as usize] / total).ln() + (sum[t as usize] + quiet) / base.powf(s.damp);
-            if g > 0.0 && !ts.contains(&t) { out.push(Hole { head: r[0].0, tail: name[t as usize], score, because: name[why as usize] }) }
+            if g > 0.0 && !ts.contains(&t) && want.is_none_or(|w| w.contains_key(&(r[0].0, name[t as usize]))) { out.push(Hole { head: r[0].0, tail: name[t as usize], score, because: name[why as usize] }) }
             sum[t as usize] = 0.0;
             top[t as usize] = (0.0, 0);
         }

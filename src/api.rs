@@ -126,10 +126,33 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
         "ask" => {
             let (terms, places, near) = m.ask(&txt, 6);
             format!("{{\"terms\":{},\"places\":{},\"near\":{}}}",
-                list(&terms, |t| format!("{{\"q\":{},\"forms\":{}}}", q(&t.0), list(t.1.iter().take(16), |f| node(m, f.0, m.count[f.0 as usize])))),
+                list(&terms, |t| format!("{{\"q\":{},\"seen\":{},\"forms\":{}}}", q(&t.0), t.1.iter().any(|f| f.1 == 1.0), list(t.1.iter().take(16), |f| node(m, f.0, m.count[f.0 as usize])))),
                 list(&places, |p| place(m, p)), list(&near, |x| node(m, x.0, x.2)))
         }
         "thing" => thing(m, txt.parse().unwrap_or(0)),
+        "made" => {
+            // Пусто: собрать всё, что ожидается сильнее прочего; иначе вокруг слова.
+            let one = |v: &Variant| { let t = |b: &[u8]| q(&show(b)); format!("{{\"t\":{},\"head\":{},\"tail\":{},\"like\":{},\"sure\":{}}}", t(&v.bytes), t(&v.head), t(&v.tail), t(&v.like), v.score >= crate::assemble::SURE) };
+            match txt.parse::<Id>() {
+                Ok(id) if (id as usize) < m.store.len() => format!("{{\"words\":{},\"after\":{}}}", list(&m.variants_of(id, 16), one), list(m.could_follow(id, 12), |x| node(m, x.0, 0))),
+                _ => {
+                    let mut all = vec![];
+                    let mut tried: Vec<&[Id]> = vec![];
+                    for (i, r) in m.rules.iter().enumerate().rev() {
+                        if r.kind != kinds::SELF || tried.contains(&&r.edges[..1.min(r.edges.len())]) { continue }
+                        tried.push(&r.edges[..1.min(r.edges.len())]);
+                        all.extend(m.variants(i, None, 60));
+                    }
+                    all.sort_by(|a, b| b.score.total_cmp(&a.score));
+                    all.truncate(60);
+                    format!("{{\"words\":{}}}", list(&all, one))
+                }
+            }
+        }
+        "could" => match m.would_make(arg) {
+            Some(v) => format!("{{\"head\":{},\"tail\":{},\"like\":{},\"sure\":{}}}", q(&show(&v.head)), q(&show(&v.tail)), q(&show(&v.like)), v.score >= crate::assemble::SURE),
+            None => "{}".into(),
+        },
         "new" => {
             let u = m.read(arg);
             let s = m.surprise(&u);

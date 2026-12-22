@@ -6,6 +6,7 @@
 //! Ряд хранит прочитанное как номера вещей; из него кусок возвращается байт в
 //! байт. Всё, что можно вывести из ряда и тел, на диск не пишется.
 
+use crate::assemble::{self, holes};
 use crate::kinds;
 use crate::seek_borders;
 use crate::seek_parts::{Parts, Stock, LONG};
@@ -80,6 +81,9 @@ pub struct Memory {
 }
 
 pub struct Unit { pub bytes: Vec<u8>, pub id: Option<Id>, pub edge: bool }
+/// Собранное слово: в прочитанном его не было.
+#[derive(Clone, Debug)]
+pub struct Variant { pub bytes: Vec<u8>, pub head: Vec<u8>, pub tail: Vec<u8>, pub like: Vec<u8>, pub score: f32 }
 pub struct Place { pub piece: usize, pub at: u32, pub from: u32, pub to: u32, pub score: f64 }
 
 pub fn fnv(b: &[u8]) -> u64 { b.iter().fold(0xcbf29ce484222325, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3)) }
@@ -697,6 +701,75 @@ impl Memory {
             ok
         });
         (terms, pl, near)
+    }
+
+    // ---------- сборка ----------
+
+    fn rule_of(&self, id: Id) -> Option<usize> { self.at(id).next().map(|p| self.pieces[self.piece_at(p)].rule as usize) }
+    fn unsign(&self, w: &[Id]) -> Vec<u8> { let mut v = vec![]; w.iter().for_each(|&s| self.store.write_bytes(s, &mut v)); v }
+
+    /// Собрать слова, которых не было, из половин известных слов того же
+    /// правила границ. `of`: ряд знаков, вокруг которого собирать; без него
+    /// собирается всё. Собранное в память не пишется.
+    pub fn variants(&self, rule: usize, of: Option<&[Id]>, top: usize) -> Vec<Variant> {
+        if self.rules[rule].edges.is_empty() || self.rules[rule].kind == kinds::DENSE { return vec![] }
+        let words: Vec<&[Id]> = self.class(0, 0, rule).0.into_iter().map(|w| self.store.body(w)).collect();
+        let have: HashSet<&[Id]> = words.iter().copied().collect();
+        let mut num: HashMap<&[Id], u32> = HashMap::new();
+        let mut half: Vec<&[Id]> = vec![];
+        let mut pairs = vec![];
+        for w in &words {
+            for k in assemble::HEAD..=w.len() {
+                if w.len() - k > assemble::TAIL { continue }
+                let mut id = |x| *num.entry(x).or_insert_with(|| { half.push(x); half.len() as u32 - 1 });
+                pairs.push((id(&w[..k]), id(&w[k..])));
+            }
+        }
+        let only: Option<HashSet<u32>> = of.map(|w| (assemble::HEAD..=w.len()).filter(|k| w.len() - k <= assemble::TAIL).filter_map(|k| num.get(&w[..k]).copied()).collect());
+        let mut made: HashMap<Vec<Id>, (f32, f32, u32, u32, u32)> = HashMap::new();
+        for h in holes(&pairs, &assemble::WORDS, only.as_ref()) {
+            let w = [half[h.head as usize], half[h.tail as usize]].concat();
+            if have.contains(&w[..]) || self.store.find(&w).is_some_and(|i| self.in_row(i)) { continue }
+            made.entry(w).and_modify(|x| x.1 += 1.0).or_insert((h.score, 1.0, h.head, h.tail, h.because));
+        }
+        let mut v: Vec<(f32, Vec<Id>, u32, u32, u32)> = made.into_iter().map(|(w, x)| (x.0 + assemble::AGREE * x.1.ln(), w, x.2, x.3, x.4)).collect();
+        v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        v.truncate(top);
+        v.into_iter().map(|(score, w, h, t, l)| Variant { bytes: self.unsign(&w), head: self.unsign(half[h as usize]), tail: self.unsign(half[t as usize]), like: self.unsign(half[l as usize]), score }).collect()
+    }
+    /// Варианты вокруг известного слова.
+    pub fn variants_of(&self, id: Id, top: usize) -> Vec<Variant> {
+        let Some(r) = self.rule_of(id) else { return vec![] };
+        if !self.store.on(id, WORD) || self.store.on(id, SIGN) { return vec![] }
+        self.variants(r, Some(self.store.body(id)), top).into_iter().filter(|v| v.score >= assemble::WEAK).collect()
+    }
+    /// Собрала бы память это слово сама? Спрашивают о слове, которого не было.
+    pub fn would_make(&self, word: &[u8]) -> Option<Variant> {
+        let sr = seek_signs::learn(word);
+        let mut w: Vec<Id> = vec![];
+        seek_signs::cut(word, &sr, false, |b| w.push(self.store.find(&b.iter().map(|&x| x as Id).collect::<Vec<_>>()).unwrap_or(NONE)));
+        if w.contains(&NONE) || w.len() < assemble::HEAD { return None }
+        let mut tried: Vec<&[Id]> = vec![];
+        for (i, r) in self.rules.iter().enumerate().rev() {
+            if r.kind != kinds::SELF || !w.iter().all(|s| r.seen.binary_search(s).is_ok()) || tried.contains(&&r.edges[..]) { continue }
+            tried.push(&r.edges);
+            if let Some(v) = self.variants(i, Some(&w), usize::MAX).into_iter().find(|v| v.bytes == word) { return Some(v) }
+        }
+        None
+    }
+    /// Что могло бы стоять сразу после слова, хотя ни разу не стояло.
+    pub fn could_follow(&self, id: Id, top: usize) -> Vec<(Id, Id)> {
+        let Some(rule) = self.rule_of(id) else { return vec![] };
+        let gap = self.rules[rule].edges.first().copied();
+        let mut pairs = vec![];
+        for p in self.pieces.iter().rev().filter(|p| self.rules[p.rule as usize].edges.first().copied() == gap && self.rules[p.rule as usize].kind == self.rules[rule].kind) {
+            if pairs.len() > WINDOW { break }
+            for q in p.start as usize..p.end as usize {
+                let (Some(&g), Some(&b)) = (self.row.get(q + 1), self.row.get(q + 2)) else { continue };
+                if Some(g) == gap && self.is_word(self.row[q]) && self.is_word(b) { pairs.push((self.row[q], b)) }
+            }
+        }
+        holes(&pairs, &assemble::LINKS, Some(&HashSet::from([id]))).into_iter().take(top).map(|h| (h.tail, h.because)).collect()
     }
 
     /// Мера нового: сколько битов стоит каждое слово, если знать прошлое.

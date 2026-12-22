@@ -11,7 +11,7 @@ fn top(m: &Memory, shelf: u8, n: usize) -> String {
 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense|json] <файлы…> | ask <вопрос> | shelves | reread | new <текст>"); return }
+    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense|json] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>"); return }
     let t = Instant::now();
     let mut d = Disk::open(&a[0]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
     eprintln!("открыто за {:?}, досчитано из журнала кусков: {}", t.elapsed(), d.replayed);
@@ -42,6 +42,19 @@ fn main() {
                 Err(e) => { eprintln!("{e}"); return }
             }
             if let Err(e) = d.checkpoint() { eprintln!("{e}") }
+        }
+        "make" => {
+            let m = &d.mem;
+            let show = |v: &axmv2::memory::Variant| println!("{}  ({}+{}, как {})", axmv2::show(&v.bytes), axmv2::show(&v.head), axmv2::show(&v.tail), axmv2::show(&v.like));
+            if let Some(w) = a.get(2) {
+                match m.read(w.as_bytes()).iter().find_map(|u| u.id) {
+                    Some(id) => {
+                        m.variants_of(id, 20).iter().for_each(show);
+                        println!("после него могло бы стоять: {}", m.could_follow(id, 15).iter().map(|x| m.store.text(x.0)).collect::<Vec<_>>().join(", "));
+                    }
+                    None => match m.would_make(w.as_bytes()) { Some(v) => { println!("не встречалось, но складывается:"); show(&v) } None => println!("не встречалось и не складывается") },
+                }
+            } else { for i in 0..m.rules.len() { m.variants(i, None, 30).iter().for_each(show) } }
         }
         "shelves" => {
             let m = &d.mem;

@@ -10,6 +10,7 @@ Rust, без сторонних библиотек. Внутри нет слов
     ./target/release/axmv2 память read книга.txt партии.pgn
     ./target/release/axmv2 память ask Кришна
     ./target/release/axmv2 память shelves
+    ./target/release/axmv2 память make сознание
     ./target/release/axmv2 память new "текст, который надо проверить"
 
 `память` это папка со снимком и журналом. Тип данных определяется сам; назвать его явно: `read --as games файл` (`self`, `games`, `dense`, `json`). После обновления движка: `./target/release/axmv2 память reread`.
@@ -30,6 +31,7 @@ Rust, без сторонних библиотек. Внутри нет слов
 | `src/seek_borders.rs` | искалка границ |
 | `src/seek_parts.rs` | искалка частей слова |
 | `src/seek_repeats.rs` | искалка повторов любой длины |
+| `src/assemble.rs` | сборка вариантов, которых ещё не было |
 | `src/memory.rs` | приём, вопросы, мера нового |
 | `src/disk.rs` | снимок, журнал, много читателей и один писатель |
 | `src/api.rs` | вход для страницы |

@@ -1,6 +1,7 @@
 //! Axiom, прототип: память примитивов с настоящими полками.
 //! Устройство описано в SPEC.md.
 pub mod api;
+pub mod assemble;
 pub mod disk;
 pub mod kinds;
 pub mod memory;

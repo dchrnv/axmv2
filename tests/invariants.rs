@@ -223,3 +223,19 @@ fn memory_can_reread_itself() {
     for (a, b) in m.pieces.iter().zip(&n.pieces) { assert_eq!(m.piece_bytes(a), n.piece_bytes(b)) }
     assert_eq!(n.rules[n.pieces[0].rule as usize].kind, axmv2::kinds::JSON);
 }
+
+#[test]
+fn missing_forms_are_assembled_and_not_stored() {
+    let stems = ["камен", "дорог", "вечер", "голос", "корабл", "зерка", "облак", "молни", "бере", "звезд"];
+    let ends = ["ами", "ого", "ный", "ость", "ение", "ях"];
+    let mut m = Memory::new();
+    let text: String = (0..60).filter(|i| *i != 23).map(|i| format!("{}{} ", stems[i % 10], ends[i / 10])).collect::<String>().repeat(6) + "\nи всё это.\n";
+    let hole = format!("{}{}", stems[3], ends[2]);
+    m.ingest("слова", text.as_bytes()).unwrap();
+    let was = m.save();
+    let v = m.variants(0, None, 5);
+    assert_eq!(axmv2::show(&v[0].bytes), hole);
+    assert!(m.would_make(hole.as_bytes()).is_some());
+    assert!(m.would_make("камендорог".as_bytes()).is_none());
+    assert_eq!(m.save(), was);
+}

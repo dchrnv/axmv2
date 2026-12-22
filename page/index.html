@@ -29,6 +29,7 @@ nav a{flex:1;max-width:130px;text-align:center;color:var(--soft);text-decoration
 nav a[aria-current=page]{background:color-mix(in srgb,var(--word) 20%,transparent);color:var(--ink);font-weight:500}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 [hidden]{display:none!important}
+.new{background:none;border:2px dashed color-mix(in srgb,var(--part) 70%,transparent)}.new.weak{border-color:color-mix(in srgb,var(--part) 30%,transparent);color:var(--soft)}
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.seg button{background:color-mix(in srgb,var(--ink) 8%,transparent);border-radius:16px;min-height:48px;padding:8px 10px}.seg [aria-checked=true]{background:var(--word);color:var(--card);font-weight:500}
 </style></head><body>
 <main>
@@ -88,11 +89,12 @@ nav a[aria-current=page]{background:color-mix(in srgb,var(--word) 20%,transparen
 </style>
 <h1>Что внутри</h1><p class="lead">Только то, что уже работает. Планы отдельно, в самом конце.</p>
 <div class="card"><h2>Схема</h2>
-<svg id="map" viewBox="0 0 360 640" role="img" aria-label="Байты идут в искалку знаков, затем в искалку границ, затем одновременно в искалку частей и искалку повторов. Всё найденное встаёт на полки хранилища. Из него отвечают вопрос, новое и диск."></svg></div>
+<svg id="map" viewBox="0 0 360 640" role="img" aria-label="Байты идут в искалку знаков, затем в искалку границ, затем одновременно в искалку частей и искалку повторов. Всё найденное встаёт на полки хранилища. Из него работают вопрос, новое, сборка и диск."></svg></div>
 <div class="card"><h2>Одна книга, два движка</h2><p class="soft">«Бхагавад-гита», 2,8 МБ, один компьютер. Верхняя полоса прежний движок (axmg), нижняя новый.</p><div id="cmp"></div></div>
 <div class="card"><h2>Твой корпус, 115 МБ</h2><p>Одиннадцать файлов и «Гита» прочитаны подряд в одну память на компьютере: 47 секунд, 481 МБ памяти, 656 тысяч вещей. Каждый файл вернулся байт в байт.</p><dl id="corp"></dl></div>
 <div class="card"><h2>Находка</h2><p style="margin:0">Искалка двойников должна была найти пары вроде «К» и «к». На «Гите» она нашла у «а» сразу две заглавные. Одна из них латинская: в этом файле «Арджуна» и ещё сотни слов набраны с латинской A, глазом это не видно. Имя с латинской буквой стоит там 759 раз, с русской 6. Теперь вопрос «Арджуна» находит оба написания.</p></div>
 <div class="card"><h2>Как вылечено</h2><dl id="cure"></dl></div>
+<div class="card"><h2>Сборка вариантов</h2><dl id="asm"></dl></div>
 <div class="card"><h2>Типы данных</h2><dl id="types"></dl></div>
 <div class="card"><h2>Чья здесь мысль</h2><dl id="whose"></dl></div>
 <div class="card"><h2>Список Gemini</h2><dl id="gem"></dl></div>
@@ -157,17 +159,26 @@ function wires(){
 }
 new ResizeObserver(wires).observe($('wall'));
 const quote=p=>`<div class="card"><p style="margin:0;overflow-wrap:anywhere;white-space:pre-wrap">${esc(p.a)}<mark>${esc(p.hit)}</mark>${esc(p.b)}</p><p class="soft" style="margin:8px 0 0;font-size:16px">${esc(p.piece)}, ${Math.round(p.pct)}% от начала</p></div>`;
+const made=v=>`<div class="chips">${v.map(x=>`<span class="chip new ${x.sure?'':'weak'}">${esc(x.head)}<small style="margin:0 2px">+</small>${esc(x.tail||'…')}</span>`).join('')}</div>`;
+async function build(id,b){
+  b.disabled=true;b.textContent='Собираю…';
+  const {out:r}=await run('made',String(id)),box=b.parentNode;
+  box.innerHTML=`<h2>Собрано памятью</h2>`+(r.words.length?`<p class="soft">Таких слов в прочитанном не было. Бледные под сомнением.</p>${made(r.words)}`:'<p class="soft" style="margin:0">Из известных частей вокруг этого слова ничего нового не складывается.</p>')
+   +(r.after&&r.after.length?`<h2 style="margin-top:18px">Могло бы стоять после</h2><p class="soft">Рядом с этим словом они ещё не встречались.</p><div class="chips">${r.after.map(x=>chip(x)).join('')}</div>`:'');
+}
 function links(){
   const t=top0,g=(h,v,note='')=>v&&v.length?`<div class="card"><h2>${h}</h2>${note?`<p class="soft">${note}</p>`:''}<div class="chips">${v.map(x=>chip(x)).join('')}</div></div>`:'';
   const seen=t.k=='part'?`Стоит в разборе слов: ${num(t.n)}.`:t.k=='sign'&&!t.total?'Живёт внутри слов.':`Встретилось: ${pl(t.total,'раз','раза','раз')}.`;
   $('links').innerHTML=`<p style="margin:14px 4px 0">${seen}${t.roles.length>1?` Стоит сразу на полках: ${t.roles.map(r=>names[r].toLowerCase()).join(', ')}. Вещь при этом одна.`:''}${t.hint?' Найдена по подсказке типа данных.':''}</p>`
   +g('Родня',t.kin,'Та же основа. Память вывела это сама.')+g('Двойник',t.twin,'Слова живут и с тем знаком, и с этим.')
+  +(t.k=='word'&&t.signs.length>2?`<div class="card"><h2>Чего ещё не было</h2><p class="soft">Память может сложить новые формы из известных частей.</p><button class="go" data-make="${+t.id}">Собрать</button></div>`:'')
   +g('Куда входит, слова',t.words)+g('Куда входит, связки',t.phrases)
   +g('Рядом',t.near,'Чаще, чем вышло бы случайно.')+g('На том же месте',t.instead,'Слова, которые бывают между теми же соседями.')
   +g('Перед ней',t.prev)+g('После неё',t.next)
   +(t.places.length?`<h2 style="margin:24px 4px 0">Где стоит</h2>`+t.places.map(quote).join(''):'');
 }
 document.addEventListener('click',e=>{
+  const mk=e.target.closest('[data-make]');if(mk){build(mk.dataset.make,mk);return}
   const b=e.target.closest('[data-id],[data-si],[data-sub]');if(!b)return;
   if(b.dataset.si!=null){const i=+b.dataset.si,w=sub||top0;if(i==si&&w.signs[i])show(w.signs[i].id);else{si=i;rack()}return}
   if(b.dataset.sub){if(sub&&sub.id==b.dataset.sub)show(b.dataset.sub);else run('thing',b.dataset.sub).then(r=>{sub=r.out;si=0;rack()});return}
@@ -182,6 +193,10 @@ $('ask').onsubmit=async e=>{e.preventDefault();const q=$('q').value.trim();if(!q
    +(r.terms.length>1&&r.near.length?`<div class="card"><h2>Рядом с этим</h2><div class="chips">${r.near.map(x=>chip(x)).join('')}</div></div>`:'')
    +r.terms.filter(x=>x.forms.length).map(x=>`<div class="card"><h2>${esc(x.q)}: узнано</h2><div class="chips">${x.forms.map(f=>chip(f)).join('')}</div></div>`).join('');
   if(best)show(best.forms[0].id);
+  for(const w of r.terms.filter(x=>!x.seen).map(x=>x.q)){
+    const {out:c}=await run('could',w);if(!c.head)continue;
+    const d=document.createElement('div');d.className='card';d.innerHTML=`<h2>${esc(w)}: не встречалось</h2><p class="soft">Но память собрала бы его сама${c.sure?'':', хотя и с сомнением'}.</p>${made([c])}`;$('found').prepend(d);
+  }
 };
 
 // ---------- полки ----------
@@ -189,7 +204,7 @@ let info=null;
 async function refresh(){
   info=(await run('shelves')).out;
   const s=info,sec=(k,h,note,o)=>`<div class="card"><h2>${h}: ${num(o.n)}</h2><p class="soft">${note}</p><div class="chips">${o.top.slice(0,30).map(x=>chip({...x,k})).join('')}</div></div>`;
-  $('all').innerHTML=sec('phrase','Связки','Повторы любой длины, которые окупили своё место.',s.phrases)+sec('word','Слова','То, что стоит между границами.',s.words)+sec('part','Части','Корни, приставки, окончания. Число показывает, в скольких словах часть стоит.',s.parts)+sec('sign','Знаки','Сколько байтов в знаке, память нашла по битам.',s.signs)
+  $('all').innerHTML=(s.words.n?`<div class="card"><h2>Собранное</h2><p class="soft">Слова, которых никто не показывал. Память складывает их из известных частей.</p><button class="go" data-make="all">Собрать</button></div>`:'')+sec('phrase','Связки','Повторы любой длины, которые окупили своё место.',s.phrases)+sec('word','Слова','То, что стоит между границами.',s.words)+sec('part','Части','Корни, приставки, окончания. Число показывает, в скольких словах часть стоит.',s.parts)+sec('sign','Знаки','Сколько байтов в знаке, память нашла по битам.',s.signs)
   +(s.twins.length?`<div class="card sign"><h2>Двойники: ${s.twins.length}</h2><p class="soft">Заглавные и строчные. Алфавита ей никто не показывал.</p><div class="chips">${s.twins.map(p=>`<span class="chip sign">${esc(p.map(x=>x.t).join(' '))}</span>`).join('')}</div></div>`:'')
   +s.edges.map((e,i)=>`<div class="card"><h2>${e.length?'Найденные границы':'Границ не нашлось'}${s.edges.length>1?`, правило ${i+1}`:''}</h2><p class="soft">${e.length?'Первым найден главный разделитель.':'Память режет такие данные только повторами.'}</p><div class="chips">${e.map(x=>`<span class="chip sign">${esc(vis(x))}</span>`).join('')}</div></div>`).join('');
   $('pieces').innerHTML=s.pieces.length?s.pieces.map(p=>`<p style="overflow-wrap:anywhere"><b style="font-weight:500">${esc(p.name)}</b><br><span class="soft">${kb(p.bytes)}, ${p.kind=='сама'?'границы нашла сама':'по подсказке: '+esc(p.kind)}, родилось вещей: ${num(p.born)}${p.seen>1?`, показан ${pl(p.seen,'раз','раза','раз')}`:''}</span></p>`).join('')+`<p class="soft" style="margin:0">Всего вещей ${num(s.things)}. Занимают ${kb(s.ram)} при ${kb(s.text)} прочитанного.</p>`:'<p class="soft" style="margin:0">Пока ничего.</p>';
@@ -240,8 +255,8 @@ $('map').innerHTML=`<defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" ma
 +ln('M88 296C88 312 130 310 130 326')+ln('M272 296C272 312 230 310 230 326')
 +`<rect x="24" y="328" width="312" height="172" rx="24" fill="none" stroke="var(--line)" stroke-width="2"/><text x="180" y="352">Хранилище: одна вещь один раз</text>`
 +[['связки','phrase'],['слова','word'],['части','part'],['знаки','sign']].map(([a,c],i)=>`<rect x="44" y="${364+i*32}" width="272" height="27" rx="11" fill="color-mix(in srgb,var(--${c}) 26%,var(--card))"/><text x="180" y="${383+i*32}">${a}</text>`).join('')
-+ln('M80 500V560')+ln('M180 500V560')+ln('M280 500V560')
-+bx(16,562,102,56,'Вопрос','место, связи','word')+bx(129,562,102,56,'Новое','удивление','phrase')+bx(242,562,102,56,'Диск','снимок','byte');
++ln('M50 500V560')+ln('M137 500V560')+ln('M223 500V560')+ln('M310 500V560')
++bx(10,562,80,56,'Вопрос','места','word')+bx(97,562,80,56,'Новое','удивление','phrase')+bx(183,562,80,56,'Сборка','варианты','part')+bx(270,562,80,56,'Диск','снимок','byte');
 const cmp=[['Вопрос «Кришна»',34255,'34 секунды',5.6,'0,006 секунды'],['Новых вещей, когда те же 300 КБ показали второй раз',64731,'64 731',0,'0'],['Чтение книги',3433,'3,4 секунды',797,'0,8 секунды'],['Родилось вещей из книги',127079,'127 079',33046,'33 046']];
 $('cmp').innerHTML=cmp.map(([h,a,x,b,y])=>`<div class="cmp"><b style="font-weight:500">${h}</b><i style="width:100%;background:var(--byte)"></i><span>axmg: ${x}</span><i style="width:${Math.max(b/a*100,1.2)}%;background:var(--part)"></i><span>новый: ${y}</span></div>`).join('')
 +`<p style="margin:0">На вопросы «Кришна» и «душа» axmg вернул один и тот же ответ: «Тот, кто», «КОММЕНТAРИЙ: В», «поэтому», «полубогов». Новый отдаёт места в книге. Если показать ему продолжение книги, он тратит 11,7 бита на слово, а на те же слова вперемешку 16,1: порядок речи он выучил.</p>`;
@@ -274,13 +289,19 @@ dl('types',[
 ['Без пробелов','Известны только знаки препинания. Слова между ними память находит сама. На размеченном китайском тексте верно вырезано 73 % слов, раньше 7 %.'],
 ['JSON','Запись вроде \\n или \\" внутри обёртки это один знак, как русская буква из двух байтов. Код внутри читается как код, а файл возвращается прежним. Вопрос можно задать обычным кодом, без обёртки.'],
 ['Как выбирается','По содержимому. Можно поправить на вкладке «Читать». Вещь, найденная по подсказке, помечена.']]);
+dl('asm',[
+['Как','Начала и концы слов образуют таблицу. Если похожие начала берут ещё один конец, а это не берёт, в таблице дыра. Её и заполняет сборка.'],
+['Проверка','Последнюю пятую часть книги прятали. Настройка сделана на «Гите», проверка на Зайцеве. Настоящими по словарю оказались 95 % первой тысячи собранных слов, наугад 9 %.'],
+['Собрано заранее','Из 4 031 нового слова в спрятанной части 1 051 память сложила до того, как увидела.'],
+['Пары слов','Тот же узел складывает соседей: «трудно достичь», «должны сосредоточить». У Зайцева в остальных текстах нашлось 26 % первой тысячи, наугад 4 %.'],
+['Где лежит','Нигде. Собранное не смешивается с прочитанным и в память не пишется.']]);
 dl('gem',[
 ['1. Массивы и целостность','Сделано. Все проверки стоят до первой записи, дубликат ищется до рождения, номера по 32 бита.'],
 ['2. Полки','Сделано иначе. У Gemini полка это «чья память», контекст. У Дениса полка это род вещи. Здесь второе: маска ролей. Контексты и забывание не сделаны.'],
 ['3. Диск','Сделано: снимок с таблицей разделов и контрольными суммами, журнал, обрыв записи теряет только хвост. Отображения файла в память нет: снимок книги и так открывается за 0,04 секунды.'],
 ['4. Порог и предел памяти','Порог заменён окупаемостью. Предел есть: лишний кусок отклоняется целиком. Вытеснения старого нет.'],
 ['5. Наружный вид','Ошибки названы, повреждённый файл не роняет движок. Читатели и писатель разделены. Есть программа замеров, набора criterion нет.']]);
-$('todo').innerHTML=['Забывание, фокус и цель. Память пока помнит всё подряд.','Полка для странного. Однажды встреченное слово хранится, но отдельно не отмечено.','Малый текст без опыта память режет грубо. Границы становятся точными примерно с 20–30 тысяч знаков.','Повторы ищутся в окне: в новом куске и двух миллионах звеньев перед ним. Уже известные связки узнаются везде.','Слово без родни режется криво: «память» здесь распалась на «п», «а», «м», «ять». У «пустоты» родня есть, и основа найдена верно.','Звук и картинку она режет как байты. Своего алфавита для них нет.','Это поиск и узнавание. Рассуждать она не умеет.'].map(x=>`<li>${x}</li>`).join('');
+$('todo').innerHTML=['Фокус и цель.','Отметка странного: слова, у которого пока нет родни.','Сборка с приставкой: пока меняется только конец слова.','Малый текст без опыта память режет грубо. Границы становятся точными примерно с 20–30 тысяч знаков.','Повторы ищутся в окне: в новом куске и двух миллионах звеньев перед ним. Уже известные связки узнаются везде.','Слово без родни режется криво: «память» здесь распалась на «п», «а», «м», «ять». У «пустоты» родня есть, и основа найдена верно.','Звук и картинку она режет как байты. Своего алфавита для них нет.','Это поиск и узнавание. Рассуждать она не умеет.'].map(x=>`<li>${x}</li>`).join('');
 
 // ---------- начало ----------
 const ENGINE='0.3.0';

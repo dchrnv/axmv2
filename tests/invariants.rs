@@ -328,3 +328,17 @@ fn passports_match_the_code() {
     }
     assert_eq!(std::fs::read_to_string("PASSPORTS.md").unwrap_or_default(), page(), "обновить: cargo run --release -- passport > PASSPORTS.md");
 }
+
+#[test]
+fn documents_point_to_real_things() {
+    let read = |f: &str| std::fs::read_to_string(f).unwrap();
+    for f in ["README.md", "GUIDE.md", "SPEC.md", "PASSPORTS.md", "CHANGELOG.md"] {
+        for l in read(f).split("](").skip(1).filter_map(|x| x.split(')').next()) {
+            if !l.starts_with("http") { assert!(std::path::Path::new(l.split('#').next().unwrap()).exists(), "{f}: {l}") }
+        }
+    }
+    let guide = read("GUIDE.md");
+    for (m, _) in axmv2::passport::FILES { if !["main", "lib"].contains(&m) { assert!(guide.contains(&format!("| `{m}` |")), "в руководстве нет модуля {m}") } }
+    let v = env!("CARGO_PKG_VERSION");
+    assert!(read("CHANGELOG.md").contains(&format!("## {v},")), "в истории нет версии {v}");
+}

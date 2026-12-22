@@ -1,6 +1,15 @@
-[workspace]
-members = [
-    "shelf",
-    "harness",
-]
-resolver = "2"
+[package]
+name = "axmv2"
+version = "0.2.0"
+edition = "2021"
+description = "Axiom: content-addressed memory of primitives with real shelves"
+repository = "https://github.com/dchrnv/axmv2"
+license = "AGPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

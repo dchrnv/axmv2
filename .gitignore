@@ -1,20 +1,5 @@
-/target/
-**/*.rs.bk
-*.redb
-*.redb.lock
-*.jsonl
-__pycache__/
-*.pyc
+/target
+/Icon
+*.ax
+!tests/data/*.ax
 .DS_Store
-experiment_results.json
-arch/
-agent_project_staging/
-
-# локальные материалы, не входят в репозиторий
-Icon/
-docs/corpus/binary/
-docs/corpus/data.json
-docs/corpus/games/
-docs/corpus/text/
-model_structure.drawio.svg
-shelf/examples/cross_script_probe.rs

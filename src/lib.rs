@@ -1,0 +1,20 @@
+//! Axiom, прототип: память примитивов с настоящими полками.
+//! Устройство описано в SPEC.md.
+pub mod api;
+pub mod disk;
+pub mod kinds;
+pub mod memory;
+pub mod seek_borders;
+pub mod seek_parts;
+pub mod seek_repeats;
+pub mod seek_signs;
+pub mod store;
+pub use memory::{Error, Memory, Report};
+
+/// Показать байты: текстом, а если это не текст, шестнадцатерично.
+pub fn show(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) if !s.chars().any(|c| c.is_control() && !"\n\t\r".contains(c)) => s.into(),
+        _ => b.iter().map(|x| if x.is_ascii_graphic() { (*x as char).to_string() } else { format!("‹{x:02x}›") }).collect(),
+    }
+}

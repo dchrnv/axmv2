@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Axiom: прототип</title>
+<meta name="claude:search" content="Рабочий прототип памяти Axiom: движок читает тексты и любые файлы прямо в браузере, раскладывает их на биты, байты, знаки, части, слова и связки и показывает полки со связями вверх и вниз. Можно спросить слово и получить места в тексте, проверить новое, дать свой файл и прочитать спецификацию. Спокойный интерфейс со скруглёнными карточками и нижними вкладками.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dcd7e0,#17151b);--card:light-dark(#f7f5f8,#232029);--ink:light-dark(#28232e,#ece8ef);--soft:light-dark(#625b6b,#aaa2b3);--line:light-dark(#b9b1c1,#4a4454);
+--phrase:light-dark(#78587f,#c2a3c9);--word:light-dark(#4a6189,#9fb4da);--part:light-dark(#43706a,#92c0b8);--sign:light-dark(#8a5f35,#d9b083);--byte:light-dark(#6d6468,#b5abb0);--hot:light-dark(#b2513f,#e79a86)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 "Golos Text",system-ui,sans-serif;overflow-x:clip;padding-bottom:96px}
+main{max-width:760px;margin:auto;padding:20px 16px}
+h1{font-size:34px;line-height:1.05;font-weight:600;margin:0 0 6px}h2{font-size:22px;line-height:1.2;font-weight:600;margin:0 0 10px}p{margin:0 0 12px}
+section>p.lead,.soft{color:var(--soft)}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0}
+:focus-visible{outline:3px solid var(--word);outline-offset:2px}
+.card{background:var(--card);border-radius:24px;padding:18px;margin-top:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{--c:var(--word);background:color-mix(in srgb,var(--c) 15%,transparent);color:var(--ink);border-radius:15px;min-height:44px;padding:7px 14px;max-width:100%;overflow-wrap:anywhere;text-align:start}
+.chip small{color:var(--soft);font-size:15px;margin-inline-start:6px}
+.phrase{--c:var(--phrase)}.word{--c:var(--word)}.part{--c:var(--part)}.sign,.gap{--c:var(--sign)}.byte{--c:var(--byte)}
+.go{background:var(--ink);color:var(--card);border-radius:18px;min-height:50px;padding:10px 22px;font-weight:500}
+.plain{background:color-mix(in srgb,var(--ink) 9%,transparent);border-radius:18px;min-height:50px;padding:10px 20px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+input[type=text],textarea{width:100%;background:var(--card);border:0;border-radius:20px;padding:14px 18px;font-size:19px}
+textarea{min-height:150px;resize:vertical;background:color-mix(in srgb,var(--ink) 7%,transparent)}
+nav{position:fixed;inset:auto 0 0;background:color-mix(in srgb,var(--card) 94%,transparent);border-radius:26px 26px 0 0;padding:8px 6px max(8px,env(safe-area-inset-bottom,0px));display:flex;justify-content:center;gap:2px;z-index:5}
+nav a{flex:1;max-width:130px;text-align:center;color:var(--soft);text-decoration:none;font-size:15px;padding:12px 2px;border-radius:18px}
+nav a[aria-current=page]{background:color-mix(in srgb,var(--word) 20%,transparent);color:var(--ink);font-weight:500}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+[hidden]{display:none!important}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.seg button{background:color-mix(in srgb,var(--ink) 8%,transparent);border-radius:16px;min-height:48px;padding:8px 10px}.seg [aria-checked=true]{background:var(--word);color:var(--card);font-weight:500}
+</style></head><body>
+<main>
+<section id="rack">
+<style>
+#ask{display:flex;gap:10px;margin:14px 0 0}#ask button{flex:none}
+#wall{position:relative;margin-top:14px;background:var(--card);border-radius:28px;padding:8px 14px 16px}
+#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.shelf{position:relative;padding:8px 0 12px}
+.shelf>b{display:block;font-size:15px;font-weight:500;color:var(--c);margin-bottom:6px}
+.shelf>div{display:flex;flex-wrap:wrap;gap:7px;justify-content:center}
+.n{position:relative;background:color-mix(in srgb,var(--c) 17%,var(--card));border-radius:15px;min-height:46px;min-width:42px;padding:7px 11px;max-width:100%;overflow-wrap:anywhere}
+.shelf[data-k=sign]>div{gap:5px}.shelf[data-k=sign] .n{min-width:36px;padding:7px 8px}mark{background:color-mix(in srgb,var(--hot) 30%,transparent);color:inherit;border-radius:7px;padding:1px 3px}
+.n.on{background:var(--c);color:var(--card);font-weight:500}
+.n.big{font-size:26px;padding:8px 20px}
+#status{min-height:27px;color:var(--soft);margin:10px 0 0}
+</style>
+<h1>Axiom, прототип</h1>
+<p class="lead">Нажми на любую вещь: вниз видно, из чего она, вверх, куда вошла.</p>
+<form id="ask"><input type="text" id="q" placeholder="Слово или вопрос" autocomplete="off" aria-label="Слово или вопрос"><button class="go">Найти</button></form>
+<p id="status" role="status">Запускаю движок…</p>
+<div id="found"></div>
+<div id="wall"><svg id="wires" aria-hidden="true"></svg><div id="shelves"></div></div>
+<div id="links"></div>
+</section>
+
+<section id="shelves-all" hidden>
+<h1>Полки</h1><p class="lead">Что стоит на каждой и сколько раз встретилось. Полки растут сами, пока память читает.</p>
+<div id="all"></div>
+</section>
+
+<section id="fresh" hidden>
+<style>#heat{line-height:2.1;overflow-wrap:anywhere;white-space:pre-wrap}#heat span{border-radius:9px;padding:3px 4px}#heat .no{text-decoration:underline wavy var(--hot) 2px;text-underline-offset:6px}</style>
+<h1>Новое</h1><p class="lead">Чем темнее слово, тем сильнее оно удивило память. Волна под словом: такого она не видела никогда.</p>
+<div class="card"><textarea id="txt" aria-label="Текст для проверки">Время шатается от дыхания пустоты. Время шатается от дыхания крокодила. Пустоты дыхания от шатается время.</textarea>
+<div class="row" style="margin-top:12px"><button class="go" id="check">Проверить</button></div></div>
+<div class="card"><p id="heatsum" class="soft"></p><div id="heat"></div></div>
+</section>
+
+<section id="feed" hidden>
+<h1>Прочитать</h1><p class="lead">Дай любой файл: книгу, код, партии, картинку. Всё остаётся в этом телефоне.</p>
+<div class="card"><h2>Что это за данные</h2><div class="seg" id="kinds" role="radiogroup" aria-label="Тип данных"><button role="radio" data-kind="" aria-checked="true">Само поймёт</button><button role="radio" data-kind="games" aria-checked="false">Партии</button><button role="radio" data-kind="dense" aria-checked="false">Без пробелов</button><button role="radio" data-kind="self" aria-checked="false">Без подсказок</button></div><p class="soft" style="margin:12px 0 0">Обычно трогать не нужно. Партии это шахматы и го, без пробелов пишут по-китайски и по-японски.</p></div>
+<div class="card row"><button class="go" id="pick">Выбрать файл</button><button class="plain" id="wipe">Начать с пустой памяти</button><input type="file" id="file" multiple hidden></div>
+<div class="card"><h2>Или вставь текст</h2><textarea id="paste" aria-label="Текст для чтения"></textarea><div class="row" style="margin-top:12px"><button class="go" id="eat">Прочитать</button></div></div>
+<p id="fstatus" role="status" style="margin-top:14px"></p>
+<div class="card"><h2>Уже прочитано</h2><div id="pieces"></div></div>
+</section>
+
+<section id="spec" hidden>
+<style>
+#spec h2{margin-top:4px}#spec dl{margin:0}#spec dt{font-weight:600;margin-top:14px}#spec dd{margin:2px 0 0}
+#spec .was{color:var(--soft)}
+.tag{display:inline-block;font-size:15px;border-radius:10px;padding:2px 10px;background:color-mix(in srgb,var(--c) 18%,transparent);margin-inline-end:6px}
+.cmp{display:grid;gap:4px;margin:0 0 18px}.cmp i{display:block;height:16px;border-radius:8px;font-style:normal}
+#map{width:100%;max-width:460px;display:block;margin:auto}#map text{font:500 15px "Golos Text",sans-serif;fill:var(--ink);text-anchor:middle}#map .s{font-weight:400;font-size:13.5px;fill:var(--soft)}
+#spec li{margin-bottom:8px}#spec ul,#spec ol{padding-inline-start:22px;margin:0}
+</style>
+<h1>Что внутри</h1><p class="lead">Только то, что уже работает. Планы отдельно, в самом конце.</p>
+<div class="card"><h2>Схема</h2>
+<svg id="map" viewBox="0 0 360 640" role="img" aria-label="Байты идут в искалку знаков, затем в искалку границ, затем одновременно в искалку частей и искалку повторов. Всё найденное встаёт на полки хранилища. Из него отвечают вопрос, новое и диск."></svg></div>
+<div class="card"><h2>Одна книга, два движка</h2><p class="soft">«Бхагавад-гита», 2,8 МБ, один компьютер. Верхняя полоса прежний движок (axmg), нижняя новый.</p><div id="cmp"></div></div>
+<div class="card"><h2>Твой корпус, 115 МБ</h2><p>Одиннадцать файлов и «Гита» прочитаны подряд в одну память на компьютере: чуть больше минуты, 514 МБ памяти, 943 тысячи вещей. Каждый файл вернулся байт в байт.</p><dl id="corp"></dl></div>
+<div class="card"><h2>Находка</h2><p style="margin:0">Искалка двойников должна была найти пары вроде «К» и «к». На «Гите» она нашла у «а» сразу две заглавные. Одна из них латинская: в этом файле «Арджуна» и ещё сотни слов набраны с латинской A, глазом это не видно. Имя с латинской буквой стоит там 759 раз, с русской 6. Теперь вопрос «Арджуна» находит оба написания.</p></div>
+<div class="card"><h2>Как вылечено</h2><dl id="cure"></dl></div>
+<div class="card"><h2>Типы данных</h2><dl id="types"></dl></div>
+<div class="card"><h2>Чья здесь мысль</h2><dl id="whose"></dl></div>
+<div class="card"><h2>Список Gemini</h2><dl id="gem"></dl></div>
+<div class="card"><h2>Чего ещё нет</h2><ul id="todo"></ul></div>
+</section>
+</main>
+<nav aria-label="Разделы"><a href="#rack">Вещь</a><a href="#shelves-all">Полки</a><a href="#fresh">Новое</a><a href="#feed">Читать</a><a href="#spec">Спека</a></nav>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const W=new Worker('engine.js'),wait=new Map();let seq=0;
+W.onmessage=e=>{const p=wait.get(e.data.id);wait.delete(e.data.id);e.data.error?p[1](Error(e.data.error)):p[0](e.data)};
+W.onerror=()=>{$('status').textContent='Движок не запустился в этом браузере.'};
+const run=(cmd,arg='')=>new Promise((a,b)=>{wait.set(++seq,[a,b]);W.postMessage({id:seq,cmd,arg})});
+const vis=t=>{const s=t.replace(/\n/g,'⏎').replace(/\t/g,'⇥');return s.trim()?s:'␣'.repeat(Math.min(s.length,6))};
+const short=(t,n=44)=>{const a=[...vis(t)];return a.length>n?a.slice(0,n-12).join('')+' … '+a.slice(-9).join(''):a.join('')};
+const chip=(x,num=1)=>`<button class="chip ${x.k}" data-id="${+x.id}">${esc(short(x.t))}${num&&x.n?`<small>${x.n}</small>`:''}</button>`;
+const kb=n=>n<1024?n+' Б':n<1048576?Math.round(n/1024)+' КБ':(n/1048576).toFixed(1).replace('.',',')+' МБ';
+const num=n=>n.toLocaleString('ru-RU'),ms=x=>x<1000?Math.max(1,Math.round(x))+' мс':(x/1000).toFixed(1).replace('.',',')+' с';
+const pl=(n,a,b,c)=>{const d=n%100,e=n%10;return num(n)+' '+(d>10&&d<20?c:e==1?a:e>1&&e<5?b:c)};
+
+// ---------- вещь на полках ----------
+let top0=null,sub=null,si=0;
+const names={phrase:'Связки',word:'Слова',part:'Части',sign:'Знаки',byte:'Байты',bit:'Биты'};
+async function show(id,scroll){
+  const {out:t}=await run('thing',String(id));if(!t.k)return;
+  top0=t;sub=null;si=0;
+  if(t.k=='phrase'){const w=t.items.find(x=>x.k=='word'&&x.t.length>2)||t.items.find(x=>x.k!='gap');if(w)sub=(await run('thing',String(w.id))).out}
+  rack();links();
+  if(scroll)$('wall').scrollIntoView({block:'start'});
+}
+const enc=new TextEncoder();
+function rack(){
+  const t=top0,w=sub||t,R=[],n=(x,c,on,a='')=>`<button class="n ${c} ${on?'on':''}" ${a||`data-id="${+x.id}"`}>${esc(short(x.t,60))}</button>`;
+  if(t.k=='phrase')R.push(['phrase',n(t,'phrase big',1)],['word',t.items.filter(x=>x.k!='gap').slice(0,14).map(x=>n(x,'word',x.id==w.id,`data-sub="${+x.id}"`)).join('')]);
+  else if(t.k=='word'){if(t.phrases.length)R.push(['phrase',t.phrases.slice(0,3).map(x=>n(x,'phrase')).join('')]);R.push(['word',n(t,'word big',1)])}
+  else if(t.words.length)R.push(['word',t.words.slice(0,5).map(x=>n(x,'word')).join('')]);
+  const one=w.signs.length<2;
+  if(w.split.length>1)R.push(['part',w.split.map(x=>n(x,'part')).join('')]);
+  else if(t.k=='part'&&!one)R.push(['part',n(t,'part big',1)]);
+  const S=w.signs.slice(0,24);if(si>=S.length)si=0;
+  if(S.length)R.push(['sign',S.map((x,i)=>n(x,'sign',i==si,`data-si="${i}"`)).join('')]);
+  let b=w.bytes;
+  if(S.length){const L=S.map(x=>enc.encode(x.t).length);if(L.reduce((a,c)=>a+c,0)<=w.size&&!S.some(x=>/‹/.test(x.t))){const o=L.slice(0,si).reduce((a,c)=>a+c,0);b=w.bytes.slice(o,o+L[si])}else b=w.bytes.slice(si,si+1)}
+  b=b.slice(0,4);
+  R.push(['byte',b.map(x=>`<span class="n byte">${x}</span>`).join('')],['bit',b.map(x=>`<span class="n byte">${x.toString(2).padStart(8,'0')}</span>`).join('')]);
+  $('shelves').innerHTML=R.map(([k,h])=>`<div class="shelf ${k=='bit'?'byte':k}" data-k="${k}"><b>${names[k]}</b><div>${h}</div></div>`).join('');
+  wires();
+}
+function wires(){
+  const box=$('wall').getBoundingClientRect(),rows=[...$('shelves').children].map(r=>[...r.querySelectorAll('.n')]);if(!box.width)return;
+  let d='';
+  for(let i=1;i<rows.length;i++){
+    const a=rows[i-1],b=rows[i],A=a.length==1?a:(a.filter(x=>x.classList.contains('on')).length?a.filter(x=>x.classList.contains('on')):a);
+    const k=rows[i][0].closest('.shelf').dataset.k,B=k=='bit'?b:b;
+    const pair=(p,q)=>{const x=p.getBoundingClientRect(),y=q.getBoundingClientRect(),x1=x.left+x.width/2-box.left,y1=x.bottom-box.top,x2=y.left+y.width/2-box.left,y2=y.top-box.top,m=(y1+y2)/2;d+=`<path d="M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}"/>`};
+    if(k=='bit')b.forEach((q,j)=>pair(a[j],q));
+    else if(k=='sign'&&a.length>1&&!a[0].classList.contains('word')){let j=0;a.forEach(p=>{const L=[...p.textContent].length;for(let z=0;z<L&&j<b.length;z++)pair(p,b[j++])})}
+    else for(const p of A){const only=b.some(x=>x.classList.contains('big'))?b:B;only.forEach(q=>pair(p,q))}
+  }
+  $('wires').innerHTML=`<g fill="none" stroke="var(--line)" stroke-width="1.6">${d}</g>`;
+}
+new ResizeObserver(wires).observe($('wall'));
+const quote=p=>`<div class="card"><p style="margin:0;overflow-wrap:anywhere;white-space:pre-line">${esc(p.a)}<mark>${esc(p.hit)}</mark>${esc(p.b)}</p><p class="soft" style="margin:8px 0 0;font-size:16px">${esc(p.piece)}, ${Math.round(p.pct)}% от начала</p></div>`;
+function links(){
+  const t=top0,g=(h,v,note='')=>v&&v.length?`<div class="card"><h2>${h}</h2>${note?`<p class="soft">${note}</p>`:''}<div class="chips">${v.map(x=>chip(x)).join('')}</div></div>`:'';
+  const seen=t.k=='part'?`Стоит в разборе слов: ${num(t.n)}.`:t.k=='sign'&&!t.total?'Живёт внутри слов.':`Встретилось: ${pl(t.total,'раз','раза','раз')}.`;
+  $('links').innerHTML=`<p style="margin:14px 4px 0">${seen}${t.roles.length>1?` Стоит сразу на полках: ${t.roles.map(r=>names[r].toLowerCase()).join(', ')}. Вещь при этом одна.`:''}${t.hint?' Найдена по подсказке типа данных.':''}</p>`
+  +g('Родня',t.kin,'Та же основа. Память вывела это сама.')+g('Двойник',t.twin,'Слова живут и с тем знаком, и с этим.')
+  +g('Куда входит, слова',t.words)+g('Куда входит, связки',t.phrases)
+  +g('Рядом',t.near,'Чаще, чем вышло бы случайно.')+g('На том же месте',t.instead,'Слова, которые бывают между теми же соседями.')
+  +g('Перед ней',t.prev)+g('После неё',t.next)
+  +(t.places.length?`<h2 style="margin:24px 4px 0">Где стоит</h2>`+t.places.map(quote).join(''):'');
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-id],[data-si],[data-sub]');if(!b)return;
+  if(b.dataset.si!=null){const i=+b.dataset.si,w=sub||top0;if(i==si&&w.signs[i])show(w.signs[i].id);else{si=i;rack()}return}
+  if(b.dataset.sub){if(sub&&sub.id==b.dataset.sub)show(b.dataset.sub);else run('thing',b.dataset.sub).then(r=>{sub=r.out;si=0;rack()});return}
+  const far=!b.closest('#wall');$('found').innerHTML='';if(location.hash!='#rack'&&location.hash)location.hash='rack';show(b.dataset.id,far);
+});
+$('ask').onsubmit=async e=>{e.preventDefault();const q=$('q').value.trim();if(!q)return;
+  const {out:r,ms:t}=await run('ask',q);$('q').blur();
+  const best=r.terms.filter(x=>x.forms.length).sort((a,b)=>a.forms[0].n-b.forms[0].n)[0];
+  $('status').textContent=best?`Ответ за ${t<1?'меньше 1 мс':ms(t)}.`:'Такого память ещё не встречала.';
+  const none=r.terms.filter(x=>!x.forms.length).map(x=>x.q);
+  $('found').innerHTML=(none.length&&best?`<p class="soft">Не знаю: ${esc(none.join(', '))}</p>`:'')+r.places.map(quote).join('')
+   +(r.terms.length>1&&r.near.length?`<div class="card"><h2>Рядом с этим</h2><div class="chips">${r.near.map(x=>chip(x)).join('')}</div></div>`:'')
+   +r.terms.filter(x=>x.forms.length).map(x=>`<div class="card"><h2>${esc(x.q)}: узнано</h2><div class="chips">${x.forms.map(f=>chip(f)).join('')}</div></div>`).join('');
+  if(best)show(best.forms[0].id);
+};
+
+// ---------- полки ----------
+let info=null;
+async function refresh(){
+  info=(await run('shelves')).out;
+  const s=info,sec=(k,h,note,o)=>`<div class="card"><h2>${h}: ${num(o.n)}</h2><p class="soft">${note}</p><div class="chips">${o.top.slice(0,30).map(x=>chip({...x,k})).join('')}</div></div>`;
+  $('all').innerHTML=sec('phrase','Связки','Повторы любой длины, которые окупили своё место.',s.phrases)+sec('word','Слова','То, что стоит между границами.',s.words)+sec('part','Части','Корни, приставки, окончания. Число показывает, в скольких словах часть стоит.',s.parts)+sec('sign','Знаки','Сколько байтов в знаке, память нашла по битам.',s.signs)
+  +(s.twins.length?`<div class="card sign"><h2>Двойники: ${s.twins.length}</h2><p class="soft">Заглавные и строчные. Алфавита ей никто не показывал.</p><div class="chips">${s.twins.map(p=>`<span class="chip sign">${esc(p.map(x=>x.t).join(' '))}</span>`).join('')}</div></div>`:'')
+  +s.edges.map((e,i)=>`<div class="card"><h2>${e.length?'Найденные границы':'Границ не нашлось'}${s.edges.length>1?`, правило ${i+1}`:''}</h2><p class="soft">${e.length?'Первым найден главный разделитель.':'Память режет такие данные только повторами.'}</p><div class="chips">${e.map(x=>`<span class="chip sign">${esc(vis(x))}</span>`).join('')}</div></div>`).join('');
+  $('pieces').innerHTML=s.pieces.length?s.pieces.map(p=>`<p style="overflow-wrap:anywhere"><b style="font-weight:500">${esc(p.name)}</b><br><span class="soft">${kb(p.bytes)}, ${p.kind=='сама'?'границы нашла сама':'по подсказке: '+esc(p.kind)}, родилось вещей: ${num(p.born)}${p.seen>1?`, показан ${pl(p.seen,'раз','раза','раз')}`:''}</span></p>`).join('')+`<p class="soft" style="margin:0">Всего вещей ${num(s.things)}. Занимают ${kb(s.ram)} при ${kb(s.text)} прочитанного.</p>`:'<p class="soft" style="margin:0">Пока ничего.</p>';
+}
+
+// ---------- новое ----------
+async function heat(){
+  const {out:u}=await run('new',$('txt').value),w=u.filter(x=>!x.e);
+  const no=w.filter(x=>x.id<0).length,avg=w.reduce((a,x)=>a+x.b,0)/(w.length||1);
+  $('heatsum').textContent=w.length?`Слов ${w.length}, незнакомых ${no}. В среднем ${avg.toFixed(1).replace('.',',')} бита удивления на слово.`:'';
+  $('heat').innerHTML=u.map(x=>x.e?esc(x.t):`<span class="${x.id<0?'no':''}" style="background:color-mix(in srgb,var(--hot) ${Math.round(Math.max(0,Math.min(1,(x.b-3)/20))*62)}%,transparent)">${esc(x.t)}</span>`).join('');
+}
+$('check').onclick=heat;
+
+// ---------- чтение и хранение ----------
+const db=f=>new Promise((ok,no)=>{const r=indexedDB.open('axiom-proto',1);r.onupgradeneeded=()=>r.result.createObjectStore('m');r.onerror=()=>no(r.error);r.onsuccess=()=>{const t=r.result.transaction('m','readwrite'),q=f(t.objectStore('m'));t.oncomplete=()=>{r.result.close();ok(q.result)};t.onerror=()=>no(t.error)}});
+const keep=async()=>{try{const {out}=await run('save');await db(s=>s.put(out,'snap'))}catch{}};
+async function eat(name,buf,box){
+  box.textContent=`Читаю: ${name}…`;
+  const a=enc.encode(name+'\0'),b=new Uint8Array(buf),m=new Uint8Array(a.length+b.length);m.set(a);m.set(b,a.length);
+  const {out:r,ms:t}=await run(kind?'read:'+kind:'read',m);
+  if(r.error){box.textContent=`${name}: ${r.error}.`;return}
+  box.textContent=r.again?`${name}: уже знаю. Ничего нового не родилось.`:`${name}: прочитано за ${ms(t)}. Родилось: ${pl(r.born[2],'слово','слова','слов')}, ${pl(r.born[1],'часть','части','частей')}, ${pl(r.born[3],'связка','связки','связок')}.`;
+}
+let kind='';
+$('kinds').onclick=e=>{const b=e.target.closest('button');if(!b)return;kind=b.dataset.kind;$('kinds').querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',x==b))};
+$('pick').onclick=()=>$('file').click();
+const guard=async f=>{try{await f()}catch(x){$('fstatus').textContent='Не получилось: '+x.message}};
+$('file').onchange=()=>guard(async()=>{const fs=[...$('file').files];for(const f of fs)await eat(f.name,await f.arrayBuffer(),$('fstatus'));$('file').value='';await refresh();await keep()});
+$('eat').onclick=()=>guard(async()=>{const t=$('paste').value;if(!t.trim())return;await eat('Вставка: '+[...t.trim()].slice(0,24).join(''),enc.encode(t),$('fstatus'));$('paste').value='';await refresh();await keep()});
+let sure=0;
+$('wipe').onclick=()=>guard(async()=>{if(!sure){sure=1;$('wipe').textContent='Точно стереть всё?';setTimeout(()=>{sure=0;$('wipe').textContent='Начать с пустой памяти'},4000);return}
+  await run('reset');await refresh();await keep();$('fstatus').textContent='Память пуста.';$('shelves').innerHTML=$('links').innerHTML=$('found').innerHTML=$('wires').innerHTML=''});
+
+// ---------- разделы ----------
+const secs=['rack','shelves-all','fresh','feed','spec'];
+const route=()=>{const h=location.hash.slice(1),c=secs.includes(h)?h:'rack';secs.forEach(s=>$(s).hidden=s!=c);document.querySelectorAll('nav a').forEach(a=>a.hash=='#'+c?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));if(c=='rack')wires();if(c=='fresh')heat().catch(()=>{});scrollTo(0,0)};
+addEventListener('hashchange',route);
+
+// ---------- спека ----------
+const bx=(x,y,w,h,a,b,c)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="16" fill="color-mix(in srgb,var(--${c}) 20%,var(--card))"/><text x="${x+w/2}" y="${y+(b?h/2-4:h/2+5)}">${a}</text>${b?`<text class="s" x="${x+w/2}" y="${y+h/2+15}">${b}</text>`:''}`,
+ ln=(...p)=>`<path d="${p[0]}" fill="none" stroke="var(--line)" stroke-width="2" marker-end="url(#ar)"/>`;
+$('map').innerHTML=`<defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--line)"/></marker></defs>`
++bx(105,4,150,42,'Любые байты','','byte')+ln('M180 46V70')
++bx(60,72,240,56,'Искалка знаков','сколько байтов в знаке','sign')+ln('M180 128V152')
++bx(60,154,240,56,'Искалка границ','где кончается слово','word')+ln('M140 210C140 226 88 222 88 238')+ln('M220 210C220 226 272 222 272 238')
++bx(8,240,164,56,'Искалка частей','корни, окончания','part')+bx(188,240,164,56,'Искалка повторов','любой длины','phrase')
++ln('M88 296C88 312 130 310 130 326')+ln('M272 296C272 312 230 310 230 326')
++`<rect x="24" y="328" width="312" height="172" rx="24" fill="none" stroke="var(--line)" stroke-width="2"/><text x="180" y="352">Хранилище: одна вещь один раз</text>`
++[['связки','phrase'],['слова','word'],['части','part'],['знаки','sign']].map(([a,c],i)=>`<rect x="44" y="${364+i*32}" width="272" height="27" rx="11" fill="color-mix(in srgb,var(--${c}) 26%,var(--card))"/><text x="180" y="${383+i*32}">${a}</text>`).join('')
++ln('M80 500V560')+ln('M180 500V560')+ln('M280 500V560')
++bx(16,562,102,56,'Вопрос','место, связи','word')+bx(129,562,102,56,'Новое','удивление','phrase')+bx(242,562,102,56,'Диск','снимок','byte');
+const cmp=[['Вопрос «Кришна»',34255,'34 секунды',5.6,'0,006 секунды'],['Новых вещей, когда те же 300 КБ показали второй раз',64731,'64 731',0,'0'],['Чтение книги',3433,'3,4 секунды',797,'0,8 секунды'],['Родилось вещей из книги',127079,'127 079',33046,'33 046']];
+$('cmp').innerHTML=cmp.map(([h,a,x,b,y])=>`<div class="cmp"><b style="font-weight:500">${h}</b><i style="width:100%;background:var(--byte)"></i><span>axmg: ${x}</span><i style="width:${Math.max(b/a*100,1.2)}%;background:var(--part)"></i><span>новый: ${y}</span></div>`).join('')
++`<p style="margin:0">На вопросы «Кришна» и «душа» axmg вернул один и тот же ответ: «Тот, кто», «КОММЕНТAРИЙ: В», «поэтому», «полубогов». Новый отдаёт места в книге. Если показать ему продолжение книги, он тратит 11,7 бита на слово, а на те же слова вперемешку 16,1: порядок речи он выучил.</p>`;
+const dl=(id,a)=>$(id).innerHTML=a.map(([t,...d])=>`<dt>${t}</dt>${d.map(x=>`<dd>${x}</dd>`).join('')}`).join('');
+const was='<span class="was">Было: ',now='</span>',tag=(c,t)=>`<span class="tag ${c}">${t}</span>`;
+dl('corp',[
+['Зайцев, два тома','На вопрос «Шут» рядом встали «Дурак», «Аркан», «карта», «Алеф». Сканер местами разорвал слово, и «Т аро» нашлось как частая связка.'],
+['Троецарствие','Пробелов нет, слова найдены по повторам: Сюаньдэ, Кунмин, Цао Цао, «полководец». На вопрос о Сюаньдэ (Лю Бэй) рядом встали Гуань, Лю и Чжан: трое побратимов книги.'],
+['Партии','Ход это отдельное слово. Точная фраза «Nf6 2.c4 g6» находит партии с этим началом.'],
+['Код, 85 МБ','На «import asyncio» рядом встали loop, async, await, sleep, event.'],
+['Музыка','Два с половиной килобайта: слишком мало, ничего толкового.']]);
+dl('cure',[
+['Узнавание',was+'клеил слева направо и не возвращался, «Кришна» читалась как «Кр», «ишн», «а».'+now,'Стало: сначала находятся границы, потом слово ищется целиком. На книге узнаны 26 242 своих слова из 26 246.'],
+['Адрес вещи',was+'зависел от порядка склейки, «материаль» лежала в 14 видах.'+now,'Стало: адрес считается от содержимого. Как ни собери, вещь та же.'],
+['Полки',was+'уровень считал склейки, всё лежало кучей.'+now,'Стало: полка это роль. Одна вещь может стоять на двух полках и не удваивается.'],
+['Пары',was+'только по двое, закреплялось всё подряд.'+now,'Стало: повтор любой длины сразу, и только если запись с ним короче, чем без него.'],
+['Повтор текста',was+'рождал тысячи новых вещей.'+now,'Стало: сначала узнаётся старое. На точный повтор ничего не рождается.'],
+['Связи',was+'вверх связи не было, соседи строились заново на каждый вопрос.'+now,'Стало: вниз, вверх, раньше, позже, рядом, на том же месте. И место в исходном тексте.'],
+['Учёба в большой памяти',was+'чем больше прочитано, тем хуже учится: «Гита» после всего корпуса получила 3 новые части.'+now,'Стало: учится на словах самого куска, прошлое только помогает. Новых частей 1 622, а родня нашлась у большего числа слов, чем в пустой памяти.'],
+['Потоки',was+'всё по очереди.'+now,'Стало: искалки частей и повторов работают одновременно, вопросы не ждут, пока память читает. В этой странице поток один, так устроен браузер.']]);
+dl('whose',[
+[tag('phrase','Денис'),'Полки как наборы неповторяющихся вещей. Связи вверх и вниз. Слово не дублируется. Дно фиксируется. Искалка отдельно, чтобы её можно было менять. Верхняя полка читает нижнюю и не правит её. Кусок возвращается целиком. Разные настройки искалок для разных типов данных.'],
+[tag('part','axmg, сделан с Gemini'),'Неизменяемые тела, адрес по хэшу, параллельные массивы, мера удивления.'],
+[tag('sign','Gemini, аудит'),'Проверка до записи, журнал, версия файла, номера по 32 бита, много читателей и один писатель.'],
+[tag('word','Claude'),'Граница как знак, через который прошлое не предсказывает будущее. Адрес, который не зависит от сборки. Полка как роль. Двойники. «На том же месте».'],
+[tag('byte','Известные методы'),'Суффиксный массив для повторов, разбор слов по самой короткой записи.']]);
+dl('types',[
+['Сама','Подсказок нет, все границы найдены вслепую. Так читаются книги, код и двоичные файлы.'],
+['Партии','К найденному добавлены известные границы: точка, скобки, кавычки, перенос строки.'],
+['Без пробелов','Известны только знаки препинания. Слова между ними память находит сама. На размеченном китайском тексте верно вырезано 73 % слов, раньше 7 %.'],
+['Как выбирается','По содержимому. Можно поправить на вкладке «Читать». Вещь, найденная по подсказке, помечена.']]);
+dl('gem',[
+['1. Массивы и целостность','Сделано. Все проверки стоят до первой записи, дубликат ищется до рождения, номера по 32 бита.'],
+['2. Полки','Сделано иначе. У Gemini полка это «чья память», контекст. У Дениса полка это род вещи. Здесь второе: маска ролей. Контексты и забывание не сделаны.'],
+['3. Диск','Сделано: снимок с таблицей разделов и контрольными суммами, журнал, обрыв записи теряет только хвост. Отображения файла в память нет: снимок книги и так открывается за 0,04 секунды.'],
+['4. Порог и предел памяти','Порог заменён окупаемостью. Предел есть: лишний кусок отклоняется целиком. Вытеснения старого нет.'],
+['5. Наружный вид','Ошибки названы, повреждённый файл не роняет движок. Читатели и писатель разделены. Есть программа замеров, набора criterion нет.']]);
+$('todo').innerHTML=['Забывание, фокус и цель. Память пока помнит всё подряд.','Полка для странного. Однажды встреченное слово хранится, но отдельно не отмечено.','Малый текст без опыта память режет грубо. Границы становятся точными примерно с 20–30 тысяч знаков.','Код в обёртке JSON читается вместе с обёрткой: переносы строк прилипают к словам.','Повторы ищутся в окне: в новом куске и двух миллионах звеньев перед ним. Уже известные связки узнаются везде.','Слово без родни режется криво: «память» здесь распалась на «п», «а», «м», «ять». У «пустоты» родня есть, и основа найдена верно.','Звук и картинку она режет как байты. Своего алфавита для них нет.','Это поиск и узнавание. Рассуждать она не умеет.'].map(x=>`<li>${x}</li>`).join('');
+
+// ---------- начало ----------
+route();
+(async()=>{
+  let snap=null;try{snap=await db(s=>s.get('snap'))}catch{}
+  if(snap&&!(await run('load',snap)).out.error)$('status').textContent='Память на месте, продолжаем.';
+  else{
+    await run('reset');
+    let all=0;
+    for(const [n,f] of [['Код axmg','code.txt'],['Документы axmg','docs.txt'],['Стихи 2025','poems.txt']]){
+      $('status').textContent=`Читаю: ${n}…`;
+      const b=await(await fetch(f)).arrayBuffer(),t=performance.now();await eat(n,b,$('fstatus'));all+=performance.now()-t;
+    }
+    $('status').textContent=`Прочитано при тебе за ${ms(all)}: стихи, документы и код axmg.`;
+    keep();
+  }
+  await refresh();
+  const r=(await run('ask','пустоты')).out,f=r.terms[0]&&r.terms[0].forms[0]||info.words.top.find(x=>x.t.length>4);
+  if(f)await show(f.id);
+  if(location.hash=='#fresh')heat();
+})().catch(x=>{$('status').textContent='Не получилось запустить: '+x.message});
+}
+</script></body></html>

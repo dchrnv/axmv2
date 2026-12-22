@@ -1,0 +1,161 @@
+//! Окно наружу. Паспорт:
+//! кто: переводит вопросы в вызовы памяти, а ответы в JSON;
+//! принимает: имя команды и байты;
+//! отдаёт: JSON (или байты снимка для `save`). Сам ничего не решает.
+
+use crate::{kinds, memory::*, show, store::*};
+use std::collections::HashMap;
+use std::fmt::Write;
+
+fn q(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), '\n' => o.push_str("\\n"), '\t' => o.push_str("\\t"),
+            c if (c as u32) < 32 => { let _ = write!(o, "\\u{:04x}", c as u32); }
+            c => o.push(c),
+        }
+    }
+    o + "\""
+}
+fn list<T>(it: impl IntoIterator<Item = T>, f: impl Fn(T) -> String) -> String { format!("[{}]", it.into_iter().map(f).collect::<Vec<_>>().join(",")) }
+
+fn kind(m: &Memory, id: Id) -> &'static str {
+    if id < 256 && m.store.shelf[id as usize] & (SIGN | GAP) == 0 { "byte" } else if m.store.on(id, PHRASE) { "phrase" }
+    else if m.store.on(id, WORD) { "word" } else if m.store.on(id, SIGN) { "sign" } else if m.store.on(id, PART) { "part" } else if m.store.on(id, GAP) { "gap" } else { "byte" }
+}
+fn node(m: &Memory, id: Id, n: u32) -> String { format!("{{\"id\":{id},\"t\":{},\"n\":{n},\"k\":\"{}\"}}", q(&m.store.text(id)), kind(m, id)) }
+fn part_use(m: &Memory) -> HashMap<Id, u32> { let mut c = HashMap::new(); for s in m.split.values() { for &p in s { *c.entry(p).or_default() += 1 } } c }
+
+fn place(m: &Memory, p: &Place) -> String {
+    let b = &m.pieces[p.piece];
+    let hit = p.at + 1;
+    format!("{{\"piece\":{},\"pct\":{:.1},\"a\":{},\"hit\":{},\"b\":{}}}", q(&b.name), (p.at - b.start) as f64 * 100.0 / (b.end - b.start).max(1) as f64,
+        q(&m.text(p.from, p.at)), q(&m.text(p.at, hit)), q(&m.text(hit, p.to)))
+}
+
+pub fn thing(m: &Memory, id: Id) -> String {
+    if id as usize >= m.store.len() { return "{}".into() }
+    let k = kind(m, id);
+    let s = &m.store;
+    let uses = part_use(m);
+    let mut roles = vec![];
+    for (b, n) in [(PHRASE, "phrase"), (WORD, "word"), (PART, "part"), (SIGN, "sign")] { if s.on(id, b) { roles.push(n) } }
+    let split: &[Id] = m.split.get(&id).map_or(&[], |v| v);
+    let body = s.body(id);
+    // Вверх: слова, где эта часть стоит в разборе, и связки, где стоит слово.
+    let mut words: Vec<Id> = m.split.iter().filter(|(_, v)| v.contains(&id)).map(|x| *x.0).filter(|&w| w != id).collect();
+    words.sort_by_key(|&w| (std::cmp::Reverse(m.count[w as usize]), w));
+    let nw = words.len();
+    let mut phrases: Vec<Id> = s.up(id).filter(|&p| s.on(p, PHRASE)).collect();
+    phrases.sort_by_key(|&w| (std::cmp::Reverse(m.count[w as usize]), w));
+    let np = phrases.len();
+    let at = m.at_any(id, 20_000);
+    let edge = |f: &dyn Fn(usize) -> Option<Id>| {
+        let mut c: HashMap<Id, u32> = HashMap::new();
+        for &p in &at { if let Some(x) = f(p as usize) { *c.entry(x).or_default() += 1 } }
+        let mut v: Vec<_> = c.into_iter().collect();
+        v.sort_by_key(|x| (std::cmp::Reverse(x.1), x.0));
+        v.truncate(8);
+        v
+    };
+    let len = if k == "phrase" { body.len() } else { 1 };
+    let next = edge(&|p| m.next_word(p + len - 1));
+    let prev = edge(&|p| m.prev_word(p));
+    let near = m.near(&[(id, 1.0)], 12);
+    let inst = if k == "word" || k == "sign" { m.instead(id, 10) } else { vec![] };
+    let step = (at.len() / 5).max(1);
+    let places: Vec<Place> = at.iter().rev().step_by(step).take(5).map(|&p| { let (from, to) = m.quote(p); Place { piece: m.piece_at(p), at: p, from, to, score: 0.0 } }).collect();
+    let fam = m.kin(id);
+    let bytes = s.bytes(id);
+    let cnt = |i: Id| node(m, i, m.count[i as usize]);
+    format!("{{\"id\":{id},\"hint\":{},\"t\":{},\"k\":\"{k}\",\"roles\":{},\"n\":{},\"total\":{},\"size\":{},\"items\":{},\"split\":{},\"signs\":{},\"bytes\":{},\"words\":{},\"nw\":{nw},\"phrases\":{},\"np\":{np},\"next\":{},\"prev\":{},\"near\":{},\"instead\":{},\"twin\":{},\"kin\":{},\"places\":{}}}",
+        s.on(id, HINT), q(&show(&bytes)), list(&roles, |r| q(r)), if k == "part" { uses.get(&id).copied().unwrap_or(0) } else { m.count[id as usize] }, at.len(), s.size(id),
+        list(if k == "phrase" { body } else { &[] }, |&i| cnt(i)),
+        list(split, |&i| node(m, i, uses.get(&i).copied().unwrap_or(0))),
+        list(if k == "phrase" { vec![] } else { m.signs_of(id) }.iter().take(60), |&i| node(m, i, m.count[i as usize])),
+        list(bytes.iter().take(64), |b| b.to_string()),
+        list(words.iter().take(14), |&i| cnt(i)), list(phrases.iter().take(14), |&i| cnt(i)),
+        list(next, |x| node(m, x.0, x.1)), list(prev, |x| node(m, x.0, x.1)),
+        list(near, |x| node(m, x.0, x.2)), list(inst, |x| node(m, x.0, x.1)),
+        list(m.twin.get(&id).into_iter().flatten(), |&i| cnt(i)), list(fam.iter().take(14), |&i| cnt(i)), list(&places, |p| place(m, p)))
+}
+
+pub fn shelves(m: &Memory) -> String {
+    let uses = part_use(m);
+    let tops = |b: u8, f: &dyn Fn(Id) -> bool, c: &dyn Fn(Id) -> u32| {
+        let mut v: Vec<Id> = (0..m.store.len() as Id).filter(|&i| m.store.on(i, b) && f(i)).collect();
+        let n = v.len();
+        v.sort_by_key(|&i| (std::cmp::Reverse(c(i)), i));
+        format!("{{\"n\":{n},\"top\":{}}}", list(v.iter().take(40), |&i| node(m, i, c(i))))
+    };
+    let cnt = |i: Id| m.count[i as usize];
+    let long = |i: Id| i >= 256 && m.signs_of(i).len() > 1;
+    let mut sg: HashMap<Id, u32> = HashMap::new();
+    for (id, &c) in m.count.iter().enumerate() {
+        let id = id as Id;
+        if c == 0 || m.store.on(id, PHRASE) { continue }
+        for s in m.signs_of(id) { *sg.entry(s).or_default() += c }
+    }
+    let signs = tops(SIGN, &|_| true, &|i| sg.get(&i).copied().unwrap_or(0));
+    let parts = tops(PART, &|i| long(i) && uses.contains_key(&i), &|i| uses.get(&i).copied().unwrap_or(0));
+    let words = tops(WORD, &|i| cnt(i) > 0 && (long(i) || m.signs_of(i).len() == 1), &cnt);
+    let phrases = tops(PHRASE, &|_| true, &cnt);
+    let mut tw: Vec<(Id, Id)> = m.twin.iter().flat_map(|(&a, v)| v.iter().map(move |&b| (a, b))).filter(|x| x.0 < x.1).collect();
+    tw.sort();
+    format!("{{\"signs\":{signs},\"parts\":{parts},\"words\":{words},\"phrases\":{phrases},\"twins\":{},\"edges\":{},\"pieces\":{},\"things\":{},\"row\":{},\"ram\":{},\"text\":{}}}",
+        list(tw, |(a, b)| format!("[{},{}]", node(m, a, 0), node(m, b, 0))),
+        list(&m.rules, |r| list(&r.edges, |&e| q(&m.store.text(e)))),
+        list(&m.pieces, |p| format!("{{\"name\":{},\"bytes\":{},\"seen\":{},\"born\":{},\"kind\":{}}}", q(&p.name), p.bytes, p.seen, p.born, q(kinds::title(m.rules[p.rule as usize].kind)))),
+        m.store.len(), m.words, m.ram(), m.pieces.iter().map(|p| p.bytes as u64).sum::<u64>())
+}
+
+pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
+    let err = |e: Error| format!("{{\"error\":{}}}", q(&e.to_string()));
+    let txt = String::from_utf8_lossy(arg);
+    match cmd {
+        "kind" => q(kinds::title(kinds::detect(arg))),
+        c if c == "read" || c.starts_with("read:") => {
+            let kind = c.strip_prefix("read:").and_then(kinds::by_name);
+            let k = arg.iter().position(|&b| b == 0).unwrap_or(0);
+            match m.ingest_as(&String::from_utf8_lossy(&arg[..k]), &arg[(k + 1).min(arg.len())..], kind) {
+                Ok(r) => format!("{{\"again\":{},\"born\":{:?},\"bytes\":{}}}", r.again, r.born, r.bytes),
+                Err(e) => err(e),
+            }
+        }
+        "ask" => {
+            let (terms, places, near) = m.ask(&txt, 6);
+            format!("{{\"terms\":{},\"places\":{},\"near\":{}}}",
+                list(&terms, |t| format!("{{\"q\":{},\"forms\":{}}}", q(&t.0), list(t.1.iter().take(16), |f| node(m, f.0, m.count[f.0 as usize])))),
+                list(&places, |p| place(m, p)), list(&near, |x| node(m, x.0, x.2)))
+        }
+        "thing" => thing(m, txt.parse().unwrap_or(0)),
+        "new" => {
+            let u = m.read(arg);
+            let s = m.surprise(&u);
+            list(u.iter().zip(s), |(u, s)| format!("{{\"t\":{},\"id\":{},\"e\":{},\"b\":{s:.1}}}", q(&show(&u.bytes)), u.id.map_or(-1, |i| i as i64), u.edge))
+        }
+        "shelves" => shelves(m),
+        "save" => return m.save(),
+        "load" => match Memory::load(arg) { Ok(n) => { *m = n; "{}".into() } Err(e) => err(e) },
+        "reset" => { *m = Memory::new(); "{}".into() }
+        _ => "{\"error\":\"нет такой команды\"}".into(),
+    }.into_bytes()
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    use super::*;
+    static mut MEM: Option<Memory> = None;
+    static mut OUT: Vec<u8> = Vec::new();
+    #[no_mangle] pub extern "C" fn room(n: usize) -> *mut u8 { let mut v = vec![0u8; n.max(1)].into_boxed_slice(); let p = v.as_mut_ptr(); std::mem::forget(v); p }
+    /// Вход: «команда», ноль, байты. Вход освобождается здесь же.
+    #[no_mangle] #[allow(static_mut_refs)] pub unsafe extern "C" fn run(p: *mut u8, n: usize) -> *const u8 {
+        let v = Box::from_raw(std::ptr::slice_from_raw_parts_mut(p, n.max(1)));
+        let k = v.iter().position(|&b| b == 0).unwrap_or(n);
+        let cmd = String::from_utf8_lossy(&v[..k]).into_owned();
+        OUT = call(MEM.get_or_insert_with(Memory::new), &cmd, &v[(k + 1).min(n)..n]);
+        OUT.as_ptr()
+    }
+    #[no_mangle] #[allow(static_mut_refs)] pub unsafe extern "C" fn size() -> usize { OUT.len() }
+}

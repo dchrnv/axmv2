@@ -1,0 +1,178 @@
+//! Инварианты: то, что должно держаться при любых данных.
+use axmv2::{disk::{Disk, Shared}, store::*, Error, Memory};
+use std::io::Write;
+
+fn noise(n: usize, mut x: u32) -> Vec<u8> { (0..n).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect() }
+fn verse(k: usize) -> String {
+    let w = ["ветер", "вода", "камень", "огонь", "дорога", "Ветер", "Вода", "ветром", "водой", "камнем"];
+    (0..k).map(|i| format!("{} {} {}{}", w[i * 7 % 10], w[(i * i + 3) % 10], w[(i * 3 + i / 5) % 10], if i % 4 == 3 { ".\n" } else { ", " })).collect()
+}
+fn dir(n: &str) -> std::path::PathBuf { let d = std::env::temp_dir().join(format!("axmv2-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); d }
+
+#[test]
+fn everything_comes_back_byte_for_byte() {
+    let mut m = Memory::new();
+    let mut cut = "пёс".as_bytes().to_vec();
+    cut.pop();
+    let all = [verse(400).into_bytes(), noise(20_000, 7), cut, vec![0; 999], b"x".to_vec(), "漢字も読む🙂🙂 漢字も".into(), [verse(50).into_bytes(), noise(300, 3)].concat()];
+    for (i, a) in all.iter().enumerate() { m.ingest(&i.to_string(), a).unwrap(); }
+    for (p, a) in m.pieces.iter().zip(&all) { assert_eq!(&m.piece_bytes(p), a, "{}", p.name) }
+}
+#[test]
+fn one_content_one_thing() {
+    let mut s = Store::new();
+    let ab = s.intern(&[97, 98], PART).0;
+    let bc = s.intern(&[98, 99], PART).0;
+    let x = s.intern(&[ab, 99], WORD).0;
+    assert_eq!(s.intern(&[97, bc], WORD), (x, false));
+    assert_eq!(s.intern(&[97, 98, 99], PHRASE), (x, false));
+    let mut m = Memory::new();
+    m.ingest("a", verse(300).as_bytes()).unwrap();
+    m.ingest("b", &noise(5000, 9)).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for id in 0..m.store.len() as Id { assert!(seen.insert(m.store.bytes(id))) }
+}
+#[test]
+fn known_text_gives_no_births() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(500).as_bytes()).unwrap();
+    let n = m.store.len();
+    let r = m.ingest("b", verse(500).as_bytes()).unwrap();
+    assert!(r.again && m.store.len() == n && m.pieces[0].seen == 2);
+}
+#[test]
+fn old_bodies_never_change() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(300).as_bytes()).unwrap();
+    let old: Vec<Vec<Id>> = (0..m.store.len() as Id).map(|i| m.store.body(i).to_vec()).collect();
+    m.ingest("b", (verse(700) + "новые слова тоже").as_bytes()).unwrap();
+    for (i, b) in old.iter().enumerate() { assert_eq!(m.store.body(i as Id), &b[..]) }
+}
+#[test]
+fn links_go_down_and_up() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(300).as_bytes()).unwrap();
+    for id in 256..m.store.len() as Id { for &c in m.store.body(id) { assert!(c < id && m.store.up(c).any(|p| p == id)) } }
+}
+#[test]
+fn snapshot_returns_the_same_answers() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(600).as_bytes()).unwrap();
+    let k = Memory::load(&m.save()).unwrap();
+    assert_eq!(k.save(), m.save());
+    let see = |m: &Memory| { let (t, p, n) = m.ask("ветер камень", 5); (format!("{t:?}"), p.iter().map(|x| x.at).collect::<Vec<_>>(), format!("{n:?}")) };
+    assert_eq!(see(&k), see(&m));
+}
+#[test]
+fn broken_files_are_refused_not_trusted() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(60).as_bytes()).unwrap();
+    let f = m.save();
+    for i in (0..f.len()).step_by(37) { let mut g = f.clone(); g[i] ^= 0x55; if let Ok(k) = Memory::load(&g) { assert_eq!(k.save(), f) } }
+    for i in (0..f.len()).step_by(101) { assert!(Memory::load(&f[..i]).is_err()) }
+}
+#[test]
+fn torn_journal_loses_only_the_tail() {
+    let d = dir("torn");
+    { let mut k = Disk::open(&d).unwrap(); k.ingest("a", verse(100).as_bytes(), None).unwrap(); k.checkpoint().unwrap();
+      k.ingest("b", verse(150).as_bytes(), None).unwrap(); k.ingest("c", b"ccc", None).unwrap(); }
+    let j = d.join("journal.ax");
+    let n = std::fs::metadata(&j).unwrap().len();
+    std::fs::OpenOptions::new().write(true).open(&j).unwrap().set_len(n - 2).unwrap();
+    { let mut k = Disk::open(&d).unwrap(); assert_eq!(k.mem.pieces.len(), 2); k.ingest("d", b"ddd", None).unwrap(); }
+    std::fs::OpenOptions::new().append(true).open(&j).unwrap().write_all(b"junk").unwrap();
+    let k = Disk::open(&d).unwrap();
+    assert_eq!(k.mem.pieces.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), ["a", "b", "d"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+#[test]
+fn limit_refuses_before_writing() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(100).as_bytes()).unwrap();
+    let was = m.save();
+    m.limit = m.ram() + 10;
+    assert!(matches!(m.ingest("b", verse(200).as_bytes()), Err(Error::Full { .. })));
+    assert_eq!(m.save(), was);
+}
+#[test]
+fn readers_work_while_the_writer_learns() {
+    let mut m = Memory::new();
+    m.ingest("a", verse(300).as_bytes()).unwrap();
+    let s = Shared::new(m);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|t| {
+        for _ in 0..3 { t.spawn(|| while !stop.load(std::sync::atomic::Ordering::Relaxed) { let m = s.read(); assert!(!m.ask("ветер", 3).1.is_empty()) }); }
+        for i in 0..8 { s.ingest("n", (verse(100 + i) + "x").as_bytes()).unwrap(); }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    assert_eq!(s.read().pieces.len(), 9);
+}
+#[test]
+fn same_input_same_memory() {
+    let go = || { let mut m = Memory::new(); for k in [400, 90, 700] { m.ingest("t", (verse(k) + &k.to_string()).as_bytes()).unwrap(); } m.save() };
+    assert_eq!(go(), go());
+}
+
+fn chess(n: usize) -> String {
+    let m = ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7"];
+    (0..n).map(|g| format!("[Event \"T{}\"]\n[White \"A,B\"]\n\n", g % 9) + &(0..5).map(|i| format!("{}.{} {} ", i + 1, m[i * 2], m[(i * 2 + 1 + g % 2 * 2) % 10])).collect::<String>() + "1-0\n\n").collect()
+}
+#[test]
+fn kinds_are_recognised_and_can_be_overruled() {
+    use axmv2::kinds::*;
+    assert_eq!(detect(chess(5).as_bytes()), GAMES);
+    assert_eq!(detect(b"(;GM[1]SZ[19];B[pd];W[qp];B[dd];W[cn];B[dq];W[cq];B[cp];W[dp])"), GAMES);
+    assert_eq!(detect(verse(200).as_bytes()), SELF);
+    assert_eq!(detect("玄德曰此人何也曹操大怒引兵而去玄德曰今日之事如何關公曰願往玄德大喜曹操引兵追之不及而還玄德大喜".as_bytes()), DENSE);
+    assert_eq!(detect(&noise(5000, 5)), SELF);
+    let mut m = Memory::new();
+    let r = m.ingest_as("x", chess(30).as_bytes(), Some(SELF)).unwrap();
+    assert_eq!(m.rules[m.pieces[r.piece].rule as usize].kind, SELF);
+}
+#[test]
+fn moves_become_words_and_carry_the_hint_mark() {
+    let mut m = Memory::new();
+    m.ingest("игры", chess(60).as_bytes()).unwrap();
+    let u = m.read(b"2.Nf3 Nc6");
+    let w: Vec<Id> = u.iter().filter(|u| !u.edge).map(|u| u.id.expect("ход известен")).collect();
+    assert!(w.iter().any(|&i| m.store.text(i) == "Nf3" && m.store.on(i, HINT)));
+    assert_eq!(m.piece_bytes(&m.pieces[0]), chess(60).as_bytes());
+}
+#[test]
+fn a_new_language_is_learned_in_a_full_memory() {
+    let stems = ["камен", "дорог", "вечер", "голос", "корабл", "зерка", "облак", "молни"];
+    let ends = ["ами", "ого", "ный", "ость", "ение", "ях", "у", "ами"];
+    let new: String = (0..900).map(|i| format!("{}{} ", stems[i * 5 % 8], ends[i / 8 % 8])).collect();
+    let mut x = 1u32;
+    let past: String = (0..60_000).map(|_| { x = x.wrapping_mul(1103515245).wrapping_add(12345); let k = x >> 8; format!("{}{}{} ", ["tra", "lom", "ker", "dis", "vul"][k as usize % 5], ["ne", "po", "xi", "gat"][(k >> 4) as usize % 4], k % 997) }).collect();
+    let mut m = Memory::new();
+    m.ingest("прошлое", past.as_bytes()).unwrap();
+    m.ingest("новое", new.as_bytes()).unwrap();
+    let id = m.read("дорогость".as_bytes()).iter().find_map(|u| u.id).expect("слово известно");
+    assert!(!m.kin(id).is_empty(), "у слова нет родни: {:?}", m.split[&id].iter().map(|&p| m.store.text(p)).collect::<Vec<_>>());
+}
+#[test]
+fn exact_phrase_comes_first() {
+    let mut m = Memory::new();
+    m.ingest("a", (verse(300) + "вода горит тихо.\nвода и камень, горит огонь.\nтихо горит вода.\n").as_bytes()).unwrap();
+    let (_, p, _) = m.ask("тихо горит вода", 3);
+    assert!(m.text(p[0].from, p[0].to).contains("тихо горит вода"));
+}
+#[test]
+fn files_of_the_first_format_still_open() {
+    let m = Memory::load(include_bytes!("data/first-format.ax")).unwrap();
+    assert!(!m.ask("Барсик", 3).1.is_empty());
+    assert_eq!(Memory::load(&m.save()).unwrap().save(), m.save());
+}
+
+#[test]
+fn a_question_is_cut_by_the_right_experience() {
+    let mut m = Memory::new();
+    m.ingest("игры", chess(60).as_bytes()).unwrap();
+    let mut x = noise(4000, 11);
+    for i in (0..x.len()).step_by(5) { x[i] = 0 }
+    m.ingest("двоичное", &x).unwrap();
+    m.ingest("стихи", verse(800).as_bytes()).unwrap();
+    assert!(m.read(b"2.Nf3 Nc6").iter().all(|u| u.id.is_some()));
+    assert!(m.read("ветер, камень".as_bytes()).iter().all(|u| u.id.is_some()));
+}

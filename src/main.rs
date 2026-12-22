@@ -1,3 +1,11 @@
+//! Команды. Паспорт:
+//! кто: программа для терминала;
+//! принимает: папку памяти, команду и её слова;
+//! отдаёт: текст на экран;
+//! зовёт: assemble, disk, kinds, memory, passport, store;
+//! меняет: файлы в папке памяти (`read`, `reread`);
+//! не делает: не решает, как резать и искать: только зовёт память и печатает;
+//! при замене: свободно: на память и другие модули не влияет.
 use axmv2::{disk::Disk, store::*, Memory};
 use std::time::Instant;
 fn top(m: &Memory, shelf: u8, n: usize) -> String {
@@ -11,7 +19,27 @@ fn top(m: &Memory, shelf: u8, n: usize) -> String {
 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense|json|words] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>"); return }
+    // Справка памяти не касается.
+    match a.first().map(|x| x.as_str()) {
+        Some("guide") if a.len() == 1 => { print!("{}", include_str!("../GUIDE.md")); return }
+        Some("passport") => {
+            let all = axmv2::passport::all();
+            match a.get(1) {
+                None => print!("{}", axmv2::passport::page()),
+                Some(m) => match all.iter().find(|p| p.module == m.trim_end_matches(".rs")) {
+                    Some(p) => {
+                        println!("{} ({}.rs)", p.title, p.module);
+                        for (k, v) in &p.fields { println!("  {k}: {v}") }
+                        println!("  его зовут: {}\n\n{}", axmv2::passport::called_by(p.module, &all).join(", "), p.notes);
+                    }
+                    None => println!("есть модули: {}", all.iter().map(|p| p.module).collect::<Vec<_>>().join(", ")),
+                },
+            }
+            return
+        }
+        _ => {}
+    }
+    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense|json|words] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>\naxmv2 guide | passport [модуль]"); return }
     let t = Instant::now();
     let mut d = Disk::open(&a[0]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
     eprintln!("открыто за {:?}, досчитано из журнала кусков: {}", t.elapsed(), d.replayed);

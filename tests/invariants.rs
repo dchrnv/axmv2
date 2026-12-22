@@ -303,3 +303,28 @@ fn a_border_stays_a_border_when_it_is_a_word_elsewhere() {
     assert_ne!(m.prev_word(p + 1), Some(dot));
     assert!(!m.is_word_in(dot, &m.rules[0].edges));
 }
+
+#[test]
+fn passports_match_the_code() {
+    use axmv2::passport::{all, page, FIELDS, FILES};
+    use std::collections::BTreeSet;
+    let files: BTreeSet<String> = std::fs::read_dir("src").unwrap().map(|f| f.unwrap().file_name().to_string_lossy().trim_end_matches(".rs").into()).collect();
+    assert_eq!(files, FILES.iter().map(|f| f.0.to_string()).collect(), "у каждого модуля есть паспорт");
+    for (p, (_, src)) in all().iter().zip(FILES) {
+        assert_eq!(p.fields.iter().map(|f| f.0).collect::<Vec<_>>(), FIELDS, "{}", p.module);
+        assert!(p.fields.iter().all(|f| !f.1.is_empty()), "{}", p.module);
+        if p.module == "lib" { continue }
+        // Поле «зовёт» сверяется с настоящими ссылками на модули.
+        let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        let mut real = BTreeSet::new();
+        for (m, _) in FILES {
+            if m == p.module || m == "lib" || m == "main" { continue }
+            let hit = code.split(['\n', ';']).any(|l| ["crate::", "axmv2::"].iter().any(|k| l.contains(&format!("{k}{m}"))
+                || l.split(&format!("{k}{{")).nth(1).is_some_and(|g| g.split([',', '{', '}', ' ']).any(|w| w.split("::").next() == Some(m)))));
+            if hit { real.insert(m); }
+        }
+        let said: BTreeSet<&str> = p.calls().into_iter().collect();
+        assert_eq!(said, real, "{}: слева паспорт, справа код", p.module);
+    }
+    assert_eq!(std::fs::read_to_string("PASSPORTS.md").unwrap_or_default(), page(), "обновить: cargo run --release -- passport > PASSPORTS.md");
+}

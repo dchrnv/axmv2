@@ -86,11 +86,13 @@ nav a[aria-current=page]{background:color-mix(in srgb,var(--word) 20%,transparen
 .tag{display:inline-block;font-size:15px;border-radius:10px;padding:2px 10px;background:color-mix(in srgb,var(--c) 18%,transparent);margin-inline-end:6px}
 .cmp{display:grid;gap:4px;margin:0 0 18px}.cmp i{display:block;height:16px;border-radius:8px;font-style:normal}
 #map{width:100%;max-width:460px;display:block;margin:auto}#map text{font:500 15px "Golos Text",sans-serif;fill:var(--ink);text-anchor:middle}#map .s{font-weight:400;font-size:13.5px;fill:var(--soft)}
+#pass details{border-top:1px solid color-mix(in srgb,currentColor 14%,transparent)}#pass details:first-child{border-top:0}#pass summary{padding:14px 28px 14px 0;cursor:pointer;list-style:none;position:relative;font-weight:500}#pass summary::-webkit-details-marker{display:none}#pass summary small{display:block;font-weight:400;font-size:.9em;color:var(--soft)}#pass summary::after{content:"";position:absolute;right:6px;top:22px;width:9px;height:9px;border-right:2px solid var(--soft);border-bottom:2px solid var(--soft);transform:rotate(45deg)}#pass details[open] summary::after{transform:rotate(-135deg);top:27px}#pass dl{padding-bottom:16px}#pass dt:first-child{margin-top:0}#pass dd{overflow-wrap:anywhere}
 #spec li{margin-bottom:8px}#spec ul,#spec ol{padding-inline-start:22px;margin:0}
 </style>
 <h1>Что внутри</h1><p class="lead">Только то, что уже работает. Планы отдельно, в самом конце.</p>
 <div class="card"><h2>Схема</h2>
 <svg id="map" viewBox="0 0 360 640" role="img" aria-label="Байты идут в искалку знаков, затем в искалку границ, затем одновременно в искалку частей и искалку повторов. Всё найденное встаёт на полки хранилища. Из него работают вопрос, новое, сборка и диск."></svg></div>
+<div class="card"><h2>Паспорта модулей</h2><p class="soft">Взяты из самого кода. Нажми на модуль.</p><div id="pass"></div></div>
 <div class="card"><h2>Одна книга, два движка</h2><p class="soft">«Бхагавад-гита», 2,8 МБ, один компьютер. Верхняя полоса прежний движок (axmg), нижняя новый.</p><div id="cmp"></div></div>
 <div class="card"><h2>Твой корпус, 115 МБ</h2><p>Одиннадцать файлов и «Гита» прочитаны подряд в одну память на компьютере: 47 секунд, 481 МБ памяти, 656 тысяч вещей. Каждый файл вернулся байт в байт.</p><dl id="corp"></dl></div>
 <div class="card"><h2>Находка</h2><p style="margin:0">Искалка двойников должна была найти пары вроде «К» и «к». На «Гите» она нашла у «а» сразу две заглавные. Одна из них латинская: в этом файле «Арджуна» и ещё сотни слов набраны с латинской A, глазом это не видно. Имя с латинской буквой стоит там 759 раз, с русской 6. Теперь вопрос «Арджуна» находит оба написания.</p></div>
@@ -252,10 +254,20 @@ $('wipe').onclick=()=>guard(async()=>{if(!sure){sure=1;$('wipe').textContent='Т
 
 // ---------- разделы ----------
 const secs=['rack','shelves-all','fresh','feed','spec'];
-const route=()=>{const h=location.hash.slice(1),c=secs.includes(h)?h:'rack';secs.forEach(s=>$(s).hidden=s!=c);document.querySelectorAll('nav a').forEach(a=>a.hash=='#'+c?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));if(c=='rack')wires();if(c=='fresh')heat().catch(()=>{});scrollTo(0,0)};
+const route=()=>{const h=location.hash.slice(1),c=secs.includes(h)?h:'rack';secs.forEach(s=>$(s).hidden=s!=c);document.querySelectorAll('nav a').forEach(a=>a.hash=='#'+c?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));if(c=='rack')wires();if(c=='fresh')heat().catch(()=>{});if(c=='spec')passports().catch(()=>{});scrollTo(0,0)};
 addEventListener('hashchange',route);
 
 // ---------- спека ----------
+let passed;
+function passports(){
+  return passed??=run('passports').then(({out:r})=>{
+    const name=Object.fromEntries(r.map(p=>[p.m,p.t]));
+    const who=v=>v.map(m=>name[m]||m).join(', ')||'никто из модулей';
+    $('pass').innerHTML=r.map(p=>`<details><summary>${esc(p.t)}<small>${esc(p.m)}.rs</small></summary><dl>`
+      +p.f.map(([k,v])=>`<dt>${esc(k[0].toUpperCase()+k.slice(1))}</dt><dd>${esc(k=='зовёт'?(v=='-'?'Никого':who(v.split(', '))):v[0].toUpperCase()+v.slice(1)).replace(/`([^`]+)`/g,'$1')}</dd>`).join('')
+      +`<dt>Его зовут</dt><dd>${esc(who(p.by))}</dd></dl></details>`).join('');
+  }).catch(e=>{passed=null;throw e});
+}
 const bx=(x,y,w,h,a,b,c)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="16" fill="color-mix(in srgb,var(--${c}) 20%,var(--card))"/><text x="${x+w/2}" y="${y+(b?h/2-4:h/2+5)}">${a}</text>${b?`<text class="s" x="${x+w/2}" y="${y+h/2+15}">${b}</text>`:''}`,
  ln=(...p)=>`<path d="${p[0]}" fill="none" stroke="var(--line)" stroke-width="2" marker-end="url(#ar)"/>`;
 $('map').innerHTML=`<defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--line)"/></marker></defs>`

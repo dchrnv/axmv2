@@ -36,8 +36,9 @@ Rust, без сторонних библиотек. Внутри нет слов
 | `src/memory.rs` | приём, вопросы, мера нового |
 | `src/disk.rs` | снимок, журнал, много читателей и один писатель |
 | `src/api.rs` | вход для страницы |
+| `src/passport.rs` | паспорта модулей: чтение и вывод |
 
-Подробно: [SPEC.md](SPEC.md). История: [CHANGELOG.md](CHANGELOG.md).
+Начать отсюда: [GUIDE.md](GUIDE.md), руководство. Паспорта модулей: [PASSPORTS.md](PASSPORTS.md). Подробно: [SPEC.md](SPEC.md). История: [CHANGELOG.md](CHANGELOG.md).
 
 ## Проверки
 

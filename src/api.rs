@@ -1,7 +1,11 @@
 //! Окно наружу. Паспорт:
-//! кто: переводит вопросы в вызовы памяти, а ответы в JSON;
+//! кто: переводит вопросы программ в вызовы памяти, а ответы в JSON;
 //! принимает: имя команды и байты;
-//! отдаёт: JSON (или байты снимка для `save`). Сам ничего не решает.
+//! отдаёт: JSON; для `save` байты снимка;
+//! зовёт: assemble, kinds, memory, passport, splice, store;
+//! меняет: память (`read`, `load`, `reread`, `reset`);
+//! не делает: сам ничего не решает и не ищет;
+//! при замене: имена команд и полей JSON держит страница: менять их вместе с `page/`.
 
 use crate::{kinds, memory::*, show, store::*};
 use std::collections::HashMap;
@@ -165,6 +169,10 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
             let u = m.read(arg);
             let s = m.surprise(&u);
             list(u.iter().zip(s), |(u, s)| format!("{{\"t\":{},\"id\":{},\"e\":{},\"b\":{s:.1}}}", q(&show(&u.bytes)), u.id.map_or(-1, |i| i as i64), u.edge))
+        }
+        "passports" => {
+            let all = crate::passport::all();
+            list(&all, |p| format!("{{\"m\":{},\"t\":{},\"f\":{},\"by\":{},\"notes\":{}}}", q(p.module), q(p.title), list(&p.fields, |f| format!("[{},{}]", q(f.0), q(f.1))), list(crate::passport::called_by(p.module, &all), q), q(&p.notes)))
         }
         "shelves" => shelves(m),
         "save" => return m.save(),

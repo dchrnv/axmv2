@@ -38,9 +38,12 @@ pub fn learn(bytes: &[u8]) -> SignRule {
 }
 
 /// Разрезать байты на знаки. Обрывок знака остаётся отдельными байтами.
-pub fn cut(bytes: &[u8], rule: &SignRule, mut f: impl FnMut(&[u8])) {
+/// `wrapped`: внутри обёртки JSON запись вроде `\n` тоже один знак.
+pub fn cut(bytes: &[u8], rule: &SignRule, wrapped: bool, mut f: impl FnMut(&[u8])) {
     let mut i = 0;
     while i < bytes.len() {
+        let e = if wrapped { crate::kinds::escape_len(&bytes[i..]) } else { 0 };
+        if e > 0 { f(&bytes[i..i + e]); i += e; continue }
         let n = rule[bytes[i].leading_ones() as usize] as usize;
         let whole = i + n <= bytes.len() && bytes[i + 1..i + n].iter().all(|b| b.leading_ones() == 1);
         let n = if whole { n } else { 1 };

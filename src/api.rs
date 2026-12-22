@@ -138,6 +138,7 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
         "shelves" => shelves(m),
         "save" => return m.save(),
         "load" => match Memory::load(arg) { Ok(n) => { *m = n; "{}".into() } Err(e) => err(e) },
+        "reread" => match m.reread() { Ok(n) => { *m = n; "{}".into() } Err(e) => err(e) },
         "reset" => { *m = Memory::new(); "{}".into() }
         _ => "{\"error\":\"нет такой команды\"}".into(),
     }.into_bytes()

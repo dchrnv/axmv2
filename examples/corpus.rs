@@ -31,7 +31,7 @@ fn main() {
         let t = Instant::now();
         let k = Memory::load(&s).unwrap();
         println!("открыт за {:.2?}, вещей {}, слов в ряду {}", t.elapsed(), k.store.len(), k.words);
-        for q in ["Шут", "Sicilian Defence", "曹操", "Кришна", "import asyncio", "Magnus Carlsen", "Order of the Phoenix", "Nf6 2.c4 g6", "玄德", "qd dc"] {
+        for q in ["Шут", "Sicilian Defence", "曹操", "Кришна", "import asyncio", "def __init__(self", "for i in range(", "try:\n", "Magnus Carlsen", "Order of the Phoenix", "Nf6 2.c4 g6", "玄德", "qd dc"] {
             let t = Instant::now();
             let (_, p, near) = k.ask(q, 2);
             println!("? {q} | {:.1?} | рядом: {}", t.elapsed(), near.iter().take(8).map(|x| k.store.text(x.0)).collect::<Vec<_>>().join(", "));

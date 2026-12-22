@@ -11,7 +11,7 @@ fn top(m: &Memory, shelf: u8, n: usize) -> String {
 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense] <файлы…> | ask <вопрос> | shelves | new <текст>"); return }
+    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense|json] <файлы…> | ask <вопрос> | shelves | reread | new <текст>"); return }
     let t = Instant::now();
     let mut d = Disk::open(&a[0]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
     eprintln!("открыто за {:?}, досчитано из журнала кусков: {}", t.elapsed(), d.replayed);
@@ -32,6 +32,14 @@ fn main() {
                     Ok(r) => println!("{f} ({}): знаков {}, частей {}, слов {}, связок {} ({:?})", axmv2::kinds::title(d.mem.rules[d.mem.pieces[r.piece].rule as usize].kind), r.born[0], r.born[1], r.born[2], r.born[3], t.elapsed()),
                     Err(e) => eprintln!("{f}: {e}"),
                 }
+            }
+            if let Err(e) = d.checkpoint() { eprintln!("{e}") }
+        }
+        "reread" => {
+            let t = Instant::now();
+            match d.mem.reread() {
+                Ok(m) => { d.mem = m; println!("перечитано кусков: {} ({:?})", d.mem.pieces.len(), t.elapsed()) }
+                Err(e) => { eprintln!("{e}"); return }
             }
             if let Err(e) = d.checkpoint() { eprintln!("{e}") }
         }

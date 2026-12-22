@@ -176,3 +176,50 @@ fn a_question_is_cut_by_the_right_experience() {
     assert!(m.read(b"2.Nf3 Nc6").iter().all(|u| u.id.is_some()));
     assert!(m.read("ветер, камень".as_bytes()).iter().all(|u| u.id.is_some()));
 }
+
+fn wrapped(n: usize) -> String {
+    let f = ["load", "save", "open", "close", "merge", "split"];
+    (0..n).map(|i| format!("{{\"content\":\"import os\\nimport {0}\\n\\ndef {0}(path):\\n    print(\\\"{1}\\\")\\n    return os.path.join(path, {1})\\n\",\"path\":\"src\\/{0}.py\",\"size\":{2},\"note\":\"\\u0444\"}}\n", f[i % 6], f[(i * 5 + 1) % 6], i * 37)).collect()
+}
+#[test]
+fn code_inside_json_is_read_as_code() {
+    use axmv2::kinds::*;
+    let t = wrapped(80);
+    assert_eq!(detect(t.as_bytes()), JSON);
+    let mut m = Memory::new();
+    m.ingest("код", t.as_bytes()).unwrap();
+    assert_eq!(m.piece_bytes(&m.pieces[0]), t.as_bytes());
+    for id in 256..m.store.len() as Id {
+        if m.store.on(id, WORD) && !m.store.on(id, SIGN) { assert!(!m.store.text(id).contains("\\n"), "{}", m.store.text(id)) }
+    }
+    // Вопрос с настоящими кавычками и переносом находит обёрнутый текст.
+    let (_, p, _) = m.ask("print(\"save\")\n    return", 2);
+    assert!(m.text(p[0].from, p[0].to).contains("print(\"save\")\n    return"), "{}", m.text(p[0].from, p[0].to));
+}
+#[test]
+fn wrapping_is_removed_only_for_show() {
+    use axmv2::kinds::unwrap;
+    assert_eq!(unwrap(r#"a\nb \"c\" \\d \u0444 \ud83d\ude42 \q \"#), "a\nb \"c\" \\d ф 🙂 \\q \\");
+}
+
+#[test]
+fn a_link_is_not_mistaken_for_a_word() {
+    let mut m = Memory::new();
+    m.ingest("код", wrapped(300).as_bytes()).unwrap();
+    let mut x = noise(4000, 11);
+    for i in (0..x.len()).step_by(5) { x[i] = 0 }
+    m.ingest("двоичное", &x).unwrap();
+    for q in ["return os", "path):", "import"] { assert!(!m.ask(q, 2).1.is_empty(), "{q}") }
+}
+
+#[test]
+fn memory_can_reread_itself() {
+    let mut m = Memory::new();
+    m.ingest_as("код", wrapped(60).as_bytes(), Some(axmv2::kinds::SELF)).unwrap();
+    m.ingest("стихи", verse(300).as_bytes()).unwrap();
+    m.ingest("ещё раз", verse(300).as_bytes()).unwrap();
+    let n = m.reread().unwrap();
+    assert_eq!(n.pieces.iter().map(|p| (p.name.clone(), p.seen)).collect::<Vec<_>>(), [("код".into(), 1), ("стихи".into(), 2)]);
+    for (a, b) in m.pieces.iter().zip(&n.pieces) { assert_eq!(m.piece_bytes(a), n.piece_bytes(b)) }
+    assert_eq!(n.rules[n.pieces[0].rule as usize].kind, axmv2::kinds::JSON);
+}

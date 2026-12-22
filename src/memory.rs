@@ -118,13 +118,13 @@ impl Memory {
         let sr = seek_signs::learn(bytes);
         let mut signs = Vec::with_capacity(bytes.len());
         let mut tmp: Vec<Id> = vec![];
-        seek_signs::cut(bytes, &sr, |u| {
+        let kind = kind.unwrap_or_else(|| kinds::detect(bytes));
+        seek_signs::cut(bytes, &sr, kind == kinds::JSON, |u| {
             tmp.clear();
             tmp.extend(u.iter().map(|&b| b as Id));
             signs.push(self.store.intern(&tmp, SIGN).0);
         });
         // Границы и слова.
-        let kind = kind.unwrap_or_else(|| kinds::detect(bytes));
         let ri = self.choose_rule(sr, &signs, kind);
         let edges: HashSet<Id> = self.rules[ri].edges.iter().copied().collect();
         let start = self.row.len();
@@ -252,8 +252,10 @@ impl Memory {
         let mut met = vec![false; self.store.len()];
         signs.iter().for_each(|&s| met[s as usize] = true);
         let seen: Vec<Id> = (0..met.len() as Id).filter(|&i| met[i as usize]).collect();
-        for c in kinds::borders(kind).chars() {
-            let b: Vec<Id> = c.to_string().bytes().map(|b| b as Id).collect();
+        let mut known: Vec<Vec<u8>> = kinds::borders(kind).chars().map(|c| c.to_string().into_bytes()).collect();
+        if kind == kinds::JSON { known.extend(kinds::escaped_borders().map(|b| b.to_vec())) }
+        for b in known {
+            let b: Vec<Id> = b.iter().map(|&b| b as Id).collect();
             if let Some(id) = self.store.find(&b) { if met.get(id as usize) == Some(&true) && !edges.contains(&id) { edges.push(id) } }
         }
         self.rules.push(Rule { signs: sr, edges, seen, kind, debt: 0 });
@@ -375,6 +377,18 @@ impl Memory {
         }
     }
 
+    /// Перечитать всё прочитанное заново: так старая память получает нарезку
+    /// нового движка. Исходные файлы не нужны, куски возвращаются из ряда.
+    pub fn reread(&self) -> Result<Memory, Error> {
+        let mut m = Memory::new();
+        m.limit = self.limit;
+        for p in &self.pieces {
+            let r = m.ingest(&p.name, &self.piece_bytes(p))?;
+            m.pieces[r.piece].seen = p.seen;
+        }
+        Ok(m)
+    }
+
     // ---------- возврат ----------
 
     pub fn piece_bytes(&self, p: &Piece) -> Vec<u8> {
@@ -386,8 +400,12 @@ impl Memory {
     pub fn text(&self, a: u32, b: u32) -> String {
         let mut v = vec![];
         self.row[a as usize..b as usize].iter().filter(|&&x| x != NONE).for_each(|&x| self.store.write_bytes(x, &mut v));
-        crate::show(&v)
+        let t = crate::show(&v);
+        let json = self.pieces.get(self.piece_at(a)).is_some_and(|p| self.rules[p.rule as usize].kind == kinds::JSON);
+        if json { kinds::unwrap(&t) } else { t }
     }
+    /// Стоит ли вещь в ряду сама. У связки есть счёт, но в ряду лежат её звенья.
+    fn in_row(&self, id: Id) -> bool { self.last[id as usize] != NONE }
     /// Все места вещи в ряду, от поздних к ранним.
     pub fn at(&self, id: Id) -> impl Iterator<Item = u32> + '_ {
         let mut p = self.last.get(id as usize).copied().unwrap_or(NONE);
@@ -420,12 +438,23 @@ impl Memory {
     /// Лучшие `top` разборов, лучший последним.
     fn cuts(&self, bytes: &[u8], top: usize) -> Vec<Vec<Unit>> {
         let sr = seek_signs::learn(bytes);
-        let mut signs: Vec<(Vec<u8>, Option<Id>)> = vec![];
-        seek_signs::cut(bytes, &sr, |u| {
-            let b: Vec<Id> = u.iter().map(|&x| x as Id).collect();
-            signs.push((u.to_vec(), self.store.find(&b).filter(|&i| self.store.on(i, SIGN))));
-        });
-        let ids: Vec<Id> = signs.iter().map(|s| s.1.unwrap_or(NONE)).collect();
+        type Signs = (Vec<(Vec<u8>, Option<Id>)>, Vec<Id>);
+        let sign = |u: &[u8]| self.store.find(&u.iter().map(|&x| x as Id).collect::<Vec<_>>()).filter(|&i| self.store.on(i, SIGN));
+        let split = |json: bool| -> Signs {
+            // Вопрос без обёртки сравнивается с обёрнутым текстом: перенос
+            // строки и кавычка ищутся под своей записью.
+            let bare = json && !(0..bytes.len()).any(|i| kinds::escape_len(&bytes[i..]) > 0);
+            let mut signs = vec![];
+            seek_signs::cut(bytes, &sr, json && !bare, |u| {
+                let inside = if bare { kinds::escaped(u).and_then(sign) } else { None };
+                signs.push((u.to_vec(), inside.or_else(|| sign(u))));
+            });
+            let ids = signs.iter().map(|s| s.1.unwrap_or(NONE)).collect();
+            (signs, ids)
+        };
+        let plain = split(false);
+        let json = if self.rules.iter().any(|r| r.kind == kinds::JSON) { split(true) } else { (vec![], vec![]) };
+        let of = |e: &(&[Id], u8)| if e.1 == kinds::JSON { &json } else { &plain };
         // Опыт бывает разный: книга, партии, код. Подходит то правило, при
         // котором запись текста уже знакомыми словами выходит короче.
         let mut seen: Vec<(&[Id], u8)> = self.rules.iter().map(|r| (&r.edges[..], r.kind)).collect();
@@ -433,15 +462,14 @@ impl Memory {
         seen.dedup();
         if seen.is_empty() { seen.push((&[], kinds::SELF)) }
         // Длинному тексту для выбора хватает начала.
-        let head = ids.len().min(4000);
         let n = self.row.len() as f64 + 1.0;
-        let cost = |e: (&[Id], u8)| self.units(&signs[..head], &ids[..head], e).iter().map(|u| match u.id {
+        let cost = |e: (&[Id], u8)| { let (s, i) = of(&e); let h = i.len().min(4000); self.units(&s[..h], &i[..h], e) }.iter().map(|u| match u.id {
             Some(id) => (n / self.count[id as usize] as f64).log2(),
             None => n.log2() + 5.0 * u.bytes.len() as f64,
         }).sum::<f64>();
         let mut by: Vec<(f64, (&[Id], u8))> = seen.iter().map(|e| (cost(*e), *e)).collect();
         by.sort_by(|a, b| b.0.total_cmp(&a.0));
-        by[by.len().saturating_sub(top)..].iter().map(|e| self.units(&signs, &ids, e.1)).collect()
+        by[by.len().saturating_sub(top)..].iter().map(|e| { let (s, i) = of(&e.1); self.units(s, i, e.1) }).collect()
     }
 
     fn units(&self, signs: &[(Vec<u8>, Option<Id>)], ids: &[Id], (edges, kind): (&[Id], u8)) -> Vec<Unit> {
@@ -464,14 +492,14 @@ impl Memory {
                 let mut a = i;
                 for w in self.dense_model.split(&ids[i..j]) {
                     let b = a + w.len();
-                    let id = if w.contains(&NONE) { None } else { self.store.find(&w).filter(|&x| self.count[x as usize] > 0) };
+                    let id = if w.contains(&NONE) { None } else { self.store.find(&w).filter(|&x| self.in_row(x)) };
                     out.push(Unit { bytes: signs[a..b].iter().flat_map(|s| s.0.clone()).collect(), id, edge });
                     a = b;
                 }
                 i = j;
                 continue;
             }
-            let id = if ids[i..j].contains(&NONE) { None } else { self.store.find(&ids[i..j]).filter(|&x| self.count[x as usize] > 0) };
+            let id = if ids[i..j].contains(&NONE) { None } else { self.store.find(&ids[i..j]).filter(|&x| self.in_row(x)) };
             out.push(Unit { bytes: signs[i..j].iter().flat_map(|s| s.0.clone()).collect(), id, edge });
             i = j;
         }
@@ -483,14 +511,14 @@ impl Memory {
         let mut out: Vec<(Id, f64)> = vec![];
         let sr = seek_signs::learn(&u.bytes);
         let mut signs: Vec<Id> = vec![];
-        seek_signs::cut(&u.bytes, &sr, |b| signs.push(self.store.find(&b.iter().map(|&x| x as Id).collect::<Vec<_>>()).unwrap_or(NONE)));
+        seek_signs::cut(&u.bytes, &sr, false, |b| signs.push(self.store.find(&b.iter().map(|&x| x as Id).collect::<Vec<_>>()).unwrap_or(NONE)));
         if signs.contains(&NONE) || signs.is_empty() { return out }
         let mut variants = vec![(signs.clone(), 1.0)];
         let mut tw: Vec<Id> = self.twin.get(&signs[0]).cloned().unwrap_or_default();
         for t in tw.clone() { for &x in self.twin.get(&t).into_iter().flatten() { if x != signs[0] && !tw.contains(&x) { tw.push(x) } } }
         for t in tw { let mut v = signs.clone(); v[0] = t; variants.push((v, 0.95)) }
         for (v, k) in variants {
-            if let Some(id) = self.store.find(&v).filter(|&i| self.count[i as usize] > 0) { out.push((id, k)) }
+            if let Some(id) = self.store.find(&v).filter(|&i| self.in_row(i)) { out.push((id, k)) }
             let split: Option<Vec<Id>> = self.parts.split(&v).iter().map(|q| self.store.find(q)).collect();
             let Some(st) = split.and_then(|s| self.stem(&s)) else { continue };
             for &w in self.family.get(&st).into_iter().flatten() {
@@ -528,13 +556,26 @@ impl Memory {
     }
 
     pub fn quote(&self, p: u32) -> (u32, u32) {
-        let line = |x: Id| x == NONE || (self.store.on(x, GAP) && self.store.bytes(x).contains(&b'\n'));
+        let json = self.pieces.get(self.piece_at(p)).is_some_and(|b| self.rules[b.rule as usize].kind == kinds::JSON);
+        let ends = |x: Id| x != NONE && self.store.on(x, GAP) && { let b = self.store.bytes(x); b.contains(&b'\n') || (json && b.starts_with(b"\\n")) };
+        // Настоящий перенос внутри JSON отделяет одну запись от другой.
+        let record = |x: Id| json && self.store.bytes(x)[0] != b'\\';
         let (mut a, mut b) = (p as usize, p as usize + 1);
         let size = |x: Id| self.store.size(x) as i32;
-        let mut left = 260;
-        while a > 0 && left > 0 && !line(self.row[a - 1]) { a -= 1; left -= size(self.row[a]) }
-        left += 260;
-        while b < self.row.len() && left > 0 && !line(self.row[b]) { left -= size(self.row[b]); b += 1 }
+        // Строка кода без соседних мало что говорит: берётся по две рядом.
+        let more = if json { 2 } else { 0 };
+        let (mut left, mut lines) = (260, more);
+        while a > 0 && left > 0 && self.row[a - 1] != NONE {
+            if ends(self.row[a - 1]) { if lines == 0 || record(self.row[a - 1]) { break } lines -= 1 }
+            a -= 1;
+            left -= size(self.row[a]);
+        }
+        (left, lines) = (left + 260, more);
+        while b < self.row.len() && left > 0 && self.row[b] != NONE {
+            if ends(self.row[b]) { if lines == 0 || record(self.row[b]) { break } lines -= 1 }
+            left -= size(self.row[b]);
+            b += 1;
+        }
         (a as u32, b as u32)
     }
 

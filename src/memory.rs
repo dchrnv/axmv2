@@ -51,13 +51,14 @@ pub struct Piece {
 pub struct Report { pub piece: usize, pub again: bool, pub born: [u32; 4], pub bytes: u32 }
 
 #[derive(Debug, PartialEq)]
-pub enum Error { Empty, Full { need: usize, limit: usize }, TooBig, Damaged(&'static str), Io(String) }
+pub enum Error { Empty, Full { need: usize, limit: usize }, TooBig, Busy, Damaged(&'static str), Io(String) }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Error::Empty => write!(f, "пустой кусок"),
             Error::Full { need, limit } => write!(f, "не хватает памяти: нужно {need}, предел {limit}"),
             Error::TooBig => write!(f, "кусок слишком велик"),
+            Error::Busy => write!(f, "эту память уже держит другая программа"),
             Error::Damaged(s) => write!(f, "файл повреждён: {s}"),
             Error::Io(s) => write!(f, "диск: {s}"),
         }
@@ -455,14 +456,17 @@ impl Memory {
         let Some((k, &rare)) = b.iter().enumerate().min_by_key(|(_, &x)| self.count[x as usize]) else { return vec![] };
         self.at(rare).filter(|&p| p as usize >= k && self.row[p as usize - k..].starts_with(b)).map(|p| p - k as u32).take(cap).collect()
     }
-    pub fn next_word(&self, mut p: usize) -> Option<Id> {
+    pub fn next_word(&self, p: usize) -> Option<Id> { self.next_at(p).map(|p| self.row[p]) }
+    pub fn prev_word(&self, p: usize) -> Option<Id> { self.prev_at(p).map(|p| self.row[p]) }
+    /// Место следующего слова того же куска, если оно близко.
+    fn next_at(&self, mut p: usize) -> Option<usize> {
         let edges = &self.rules[self.pieces.get(self.piece_at(p as u32))?.rule as usize].edges;
-        for _ in 0..4 { p += 1; let x = *self.row.get(p)?; if x == NONE { return None } if self.is_word_in(x, edges) { return Some(x) } }
+        for _ in 0..4 { p += 1; let x = *self.row.get(p)?; if x == NONE { return None } if self.is_word_in(x, edges) { return Some(p) } }
         None
     }
-    pub fn prev_word(&self, mut p: usize) -> Option<Id> {
+    fn prev_at(&self, mut p: usize) -> Option<usize> {
         let edges = &self.rules[self.pieces.get(self.piece_at(p as u32))?.rule as usize].edges;
-        for _ in 0..4 { if p == 0 { return None } p -= 1; let x = self.row[p]; if x == NONE { return None } if self.is_word_in(x, edges) { return Some(x) } }
+        for _ in 0..4 { if p == 0 { return None } p -= 1; let x = self.row[p]; if x == NONE { return None } if self.is_word_in(x, edges) { return Some(p) } }
         None
     }
 
@@ -657,15 +661,32 @@ impl Memory {
 
     /// На том же месте: слова, которые бывают между теми же соседями.
     pub fn instead(&self, id: Id, top: usize) -> Vec<(Id, u32)> {
-        let mut ctx: HashMap<(Id, Id), ()> = HashMap::new();
+        let mut ctx: HashSet<(Id, Id)> = HashSet::new();
         for p in self.at(id).take(3000) {
-            if let (Some(a), Some(b)) = (self.prev_word(p as usize), self.next_word(p as usize)) { ctx.insert((a, b), ()); }
+            if let (Some(a), Some(b)) = (self.prev_word(p as usize), self.next_word(p as usize)) { ctx.insert((a, b)); }
         }
         if ctx.len() < 2 { return vec![] }
+        // Искать от более редкого из двух соседей: просматриваются только его
+        // места, а не вся память.
+        let mut from: HashMap<(Id, bool), HashSet<Id>> = HashMap::new();
+        for &(a, b) in &ctx {
+            let left = self.count[a as usize] <= self.count[b as usize];
+            from.entry(if left { (a, true) } else { (b, false) }).or_default().insert(if left { b } else { a });
+        }
+        let mut from: Vec<_> = from.into_iter().collect();
+        from.sort_by_key(|x| (self.count[x.0 .0 as usize], x.0));
+        let mut left = 400_000usize;
         let mut hit: HashMap<Id, HashSet<(Id, Id)>> = HashMap::new();
-        let ws: Vec<Id> = self.row.iter().copied().filter(|&x| x == NONE || self.is_word(x)).collect();
-        for w in ws.windows(3) {
-            if w[1] != id && w[1] != NONE && ctx.contains_key(&(w[0], w[2])) { hit.entry(w[1]).or_default().insert((w[0], w[2])); }
+        for ((n, right), others) in from {
+            for p in self.at(n).take(20_000) {
+                if left == 0 { break }
+                left -= 1;
+                let step = |p: usize| if right { self.next_at(p) } else { self.prev_at(p) };
+                let Some(m) = step(p as usize) else { continue };
+                let Some(o) = step(m) else { continue };
+                let (w, o) = (self.row[m], self.row[o]);
+                if w != id && others.contains(&o) { hit.entry(w).or_default().insert(if right { (n, o) } else { (o, n) }); }
+            }
         }
         let mut v: Vec<(Id, u32)> = hit.into_iter().map(|(x, s)| (x, s.len() as u32)).filter(|x| x.1 >= 2).collect();
         let score = |x: &(Id, u32)| x.1 as f64 / (self.count[x.0 as usize] as f64 + 10.0).sqrt();

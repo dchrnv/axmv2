@@ -130,13 +130,18 @@ mod native {
     pub struct Disk { dir: PathBuf, log: fs::File, pub mem: Memory, pub replayed: usize }
 
     impl Disk {
+        pub fn dir(&self) -> &Path { &self.dir }
         pub fn open(dir: impl AsRef<Path>) -> Res<Disk> {
             let dir = dir.as_ref().to_path_buf();
             fs::create_dir_all(&dir)?;
+            // Одну папку держит одна программа. Замок снимается сам, даже если
+            // программа упала. Где замков нет, работаем без него.
+            let path = dir.join("journal.ax");
+            let mut log = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+            if let Err(fs::TryLockError::WouldBlock) = log.try_lock() { return Err(Error::Busy) }
             let snap = dir.join("snapshot.ax");
             let mut mem = if snap.exists() { Memory::load(&fs::read(&snap)?)? } else { Memory::new() };
-            let path = dir.join("journal.ax");
-            let raw = if path.exists() { fs::read(&path)? } else { vec![] };
+            let raw = fs::read(&path)?;
             let (mut r, mut good, mut replayed) = (R(&raw), 0, 0);
             loop {
                 let Ok(len) = r.u() else { break };
@@ -149,9 +154,7 @@ mod native {
                 if !mem.pieces.iter().any(|p| p.hash == fnv(b) && p.bytes as usize == b.len()) { mem.ingest_as(&String::from_utf8_lossy(n), b, kind)?; replayed += 1 }
                 good = raw.len() - r.0.len();
             }
-            let log = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
             log.set_len(good as u64)?;
-            let mut log = log;
             std::io::Seek::seek(&mut log, std::io::SeekFrom::End(0))?;
             Ok(Disk { dir, log, mem, replayed })
         }
@@ -170,12 +173,19 @@ mod native {
             r
         }
         /// Новый снимок пишется рядом и подменяет старый одним движением.
-        pub fn checkpoint(&mut self) -> Res<()> {
+        pub fn checkpoint(&mut self) -> Res<()> { self.write_snapshot()?; self.take_snapshot() }
+        /// Долгая половина: записать снимок рядом. Память при этом можно читать.
+        pub fn write_snapshot(&self) -> Res<()> {
             let tmp = self.dir.join("snapshot.tmp");
             let mut f = fs::File::create(&tmp)?;
             f.write_all(&self.mem.save())?;
             f.sync_all()?;
-            fs::rename(tmp, self.dir.join("snapshot.ax"))?;
+            Ok(())
+        }
+        /// Быстрая половина: подменить старый снимок. Между половинами ничего
+        /// нового приниматься не должно.
+        pub fn take_snapshot(&mut self) -> Res<()> {
+            fs::rename(self.dir.join("snapshot.tmp"), self.dir.join("snapshot.ax"))?;
             self.log.set_len(0)?;
             std::io::Seek::seek(&mut self.log, std::io::SeekFrom::Start(0))?;
             Ok(())

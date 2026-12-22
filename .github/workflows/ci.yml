@@ -17,3 +17,33 @@ jobs:
       - run: cargo test --release
       - run: cargo build --release --examples
       - run: cargo build --release --lib --target wasm32-unknown-unknown
+
+  # Новый номер версии на main: собрать готовый файл и выпустить.
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Старая система: файл, собранный на ней, работает и на более новых.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          v=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "$v" >/dev/null 2>&1; then echo "new=no"; else echo "new=yes"; fi >> "$GITHUB_OUTPUT"
+      - if: steps.v.outputs.new == 'yes'
+        env:
+          V: ${{ steps.v.outputs.v }}
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          cargo build --release --bin axmv2
+          mkdir out && cp target/release/axmv2 out/ && strip out/axmv2
+          test "v$(out/axmv2 version)" = "$V"
+          out/axmv2 /tmp/memory read README.md && out/axmv2 /tmp/memory ask память
+          (cd out && sha256sum axmv2 > axmv2.sha256)
+          awk -v v="## ${V#v}," 'index($0,v)==1{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          gh release create "$V" out/axmv2 out/axmv2.sha256 --target "$GITHUB_SHA" --title "$V" --notes-file notes.md

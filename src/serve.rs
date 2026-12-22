@@ -1,0 +1,241 @@
+//! Служба. Паспорт:
+//! кто: держит память открытой и отвечает программам по адресу на этом компьютере;
+//! принимает: запросы HTTP: вопрос в адресе или в теле, новый файл в теле;
+//! отдаёт: JSON, а на вопросы терминала текст;
+//! зовёт: api, disk, kinds, memory, terminal;
+//! меняет: память и её папку (`read`, `reread`, `save`), файл `service` с адресом;
+//! не делает: не слушает сеть; не стирает и не подменяет память; не отвечает страницам чужих сайтов;
+//! при замене: адреса и поля ответов держат внешние программы: их можно добавлять, но не менять.
+//!
+//! Спрашивать могут многие сразу. Пишет один: пока файл читается, вопросы ждут.
+//! Принятое сразу попадает в журнал, снимок пишется после паузы, и вопросам
+//! он почти не мешает.
+
+use crate::{api, disk::Disk, kinds, memory::{Error, Memory}, terminal};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst}, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+pub const PORT: u16 = 7117;
+/// Столько ждём тишины, прежде чем писать снимок.
+const QUIET: Duration = Duration::from_secs(3);
+/// Больше стольких запросов сразу не берём.
+const CROWD: usize = 64;
+const BODY: usize = 1 << 28;
+const HEAD: u64 = 16 * 1024;
+
+pub struct Service { disk: RwLock<Disk>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize }
+
+struct Ask { method: String, path: String, query: Vec<(String, String)>, body: Vec<u8> }
+struct Reply { code: u16, kind: &'static str, body: Vec<u8> }
+fn json(code: u16, b: impl Into<Vec<u8>>) -> Reply { Reply { code, kind: "application/json; charset=utf-8", body: b.into() } }
+fn fail(code: u16, t: &str) -> Reply { json(code, api::error(t)) }
+fn lost<T>(_: T) -> Reply { fail(500, "прежняя запись сорвалась, службу нужно перезапустить: принятое лежит в журнале") }
+
+impl Service {
+    pub fn new(disk: Disk) -> Self {
+        let dir = disk.dir().canonicalize().unwrap_or_else(|_| disk.dir().into());
+        // Досчитанное из журнала ещё не в снимке.
+        let dirty = AtomicU64::new((disk.replayed > 0) as u64);
+        Service { disk: RwLock::new(disk), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0) }
+    }
+    /// Работать, пока не попросят остановиться.
+    pub fn run(&self, door: TcpListener) -> Result<(), Error> {
+        let at = door.local_addr()?;
+        std::fs::write(self.dir.join("service"), at.to_string())?;
+        std::thread::scope(|s| {
+            s.spawn(|| self.keep());
+            for c in door.incoming() {
+                if self.stop.load(SeqCst) { break }
+                let Ok(mut c) = c else { std::thread::sleep(Duration::from_millis(20)); continue };
+                if self.busy.fetch_add(1, SeqCst) >= CROWD {
+                    self.busy.fetch_sub(1, SeqCst);
+                    let _ = send(&mut c, fail(503, "слишком много запросов сразу"));
+                    continue;
+                }
+                s.spawn(move || {
+                    self.talk(&mut c);
+                    self.busy.fetch_sub(1, SeqCst);
+                    // Разбудить дверь, чтобы она увидела просьбу остановиться.
+                    if self.stop.load(SeqCst) { let _ = TcpStream::connect(at); }
+                });
+            }
+        });
+        let _ = std::fs::remove_file(self.dir.join("service"));
+        self.save()
+    }
+    /// Снимок после паузы: не на каждый файл, а когда поток файлов стих.
+    fn keep(&self) {
+        let (mut seen, mut since) = (0, Instant::now());
+        while !self.stop.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+            let d = self.dirty.load(SeqCst);
+            if d != seen { seen = d; since = Instant::now() }
+            if d != self.saved.load(SeqCst) && since.elapsed() >= QUIET {
+                if let Err(e) = self.save() { eprintln!("снимок не записан: {e}"); since = Instant::now() }
+            }
+        }
+    }
+    fn save(&self) -> Result<(), Error> {
+        let bad = |_| Error::Damaged("прежняя запись сорвалась");
+        let _one = self.writer.lock().map_err(|_| bad(()))?;
+        let d = self.dirty.load(SeqCst);
+        if d == self.saved.load(SeqCst) { return Ok(()) }
+        self.disk.read().map_err(|_| bad(()))?.write_snapshot()?;
+        self.disk.write().map_err(|_| bad(()))?.take_snapshot()?;
+        self.saved.store(d, SeqCst);
+        Ok(())
+    }
+
+    fn talk(&self, c: &mut TcpStream) {
+        let _ = c.set_read_timeout(Some(Duration::from_secs(30)));
+        let _ = c.set_write_timeout(Some(Duration::from_secs(30)));
+        let r = match hear(c) { Ok(a) => self.answer(&a), Err(r) => r };
+        let _ = send(c, r);
+    }
+    fn answer(&self, a: &Ask) -> Reply {
+        let get = |k: &str| a.query.iter().find(|x| x.0 == k).map(|x| x.1.as_str());
+        let post = a.method == "POST";
+        let cmd = a.path.trim_matches('/');
+        match cmd {
+            "" => match self.disk.read() { Ok(d) => json(200, api::about(&d.mem, &self.dir.to_string_lossy())), Err(e) => lost(e) },
+            "read" | "reread" | "save" | "stop" | "terminal" if !post => fail(405, "нужен POST"),
+            "read" => {
+                let Some(name) = get("name").filter(|n| !n.is_empty()) else { return fail(400, "нужно имя: /read?name=книга.txt") };
+                let kind = match get("as") { None => None, Some(k) => match kinds::by_name(k) { Some(k) => Some(k), None => return fail(400, "не знаю такого типа данных") } };
+                let Ok(_one) = self.writer.lock() else { return lost(()) };
+                let mut d = match self.disk.write() { Ok(d) => d, Err(e) => return lost(e) };
+                match d.ingest(name, &a.body, kind) {
+                    Ok(r) => { if !r.again { self.dirty.fetch_add(1, SeqCst); } json(200, api::report(&r)) }
+                    Err(e @ (Error::Empty | Error::TooBig | Error::Full { .. })) => fail(400, &e.to_string()),
+                    Err(e) => fail(500, &e.to_string()),
+                }
+            }
+            "reread" => {
+                let Ok(one) = self.writer.lock() else { return lost(()) };
+                // Новая память строится рядом, прежняя пока отвечает.
+                let new = match self.disk.read() { Ok(d) => d.mem.reread(), Err(e) => return lost(e) };
+                let n = match new { Ok(m) => { let n = m.pieces.len(); match self.disk.write() { Ok(mut d) => d.mem = m, Err(e) => return lost(e) } n } Err(e) => return fail(500, &e.to_string()) };
+                self.dirty.fetch_add(1, SeqCst);
+                drop(one);
+                match self.save() { Ok(()) => json(200, format!("{{\"pieces\":{n}}}")), Err(e) => fail(500, &e.to_string()) }
+            }
+            "save" => match self.save() { Ok(()) => json(200, "{}"), Err(e) => fail(500, &e.to_string()) },
+            "stop" => match self.save() { Ok(()) => { self.stop.store(true, SeqCst); json(200, "{}") } Err(e) => fail(500, &e.to_string()) },
+            "terminal" => {
+                let mut w = std::str::from_utf8(&a.body).unwrap_or("").split('\0').map(String::from);
+                let cmd = w.next().unwrap_or_default();
+                match self.disk.read() {
+                    Ok(d) => match terminal::answer(&d.mem, &cmd, &w.collect::<Vec<_>>()) {
+                        Some(t) => Reply { code: 200, kind: "text/plain; charset=utf-8", body: t.into() },
+                        None => fail(404, "не знаю такой команды"),
+                    },
+                    Err(e) => lost(e),
+                }
+            }
+            _ => {
+                let arg = if post { &a.body[..] } else { get("q").unwrap_or("").as_bytes() };
+                match self.disk.read() { Ok(d) => self.look(&d.mem, cmd, arg), Err(e) => lost(e) }
+            }
+        }
+    }
+    /// Снимок целиком наружу не отдаётся: он лежит в папке памяти.
+    fn look(&self, m: &Memory, cmd: &str, arg: &[u8]) -> Reply {
+        match Some(cmd).filter(|c| *c != "save").and_then(|c| api::look(m, c, arg)) { Some(b) => json(200, b), None => fail(404, "нет такой команды") }
+    }
+}
+
+fn hear(c: &mut TcpStream) -> Result<Ask, Reply> {
+    let bad = |t: &str| fail(400, t);
+    let mut r = BufReader::new(c.try_clone().map_err(|_| bad("обрыв"))?);
+    let mut head = r.by_ref().take(HEAD);
+    let mut line = || -> Result<String, Reply> {
+        let mut l = vec![];
+        head.read_until(b'\n', &mut l).map_err(|_| bad("обрыв"))?;
+        if l.pop() != Some(b'\n') { return Err(bad("непонятный запрос")) }
+        if l.last() == Some(&b'\r') { l.pop(); }
+        String::from_utf8(l).map_err(|_| bad("непонятный запрос"))
+    };
+    let first = line()?;
+    let mut w = first.split(' ');
+    let (Some(method), Some(url), Some(_)) = (w.next(), w.next(), w.next()) else { return Err(bad("непонятный запрос")) };
+    let (mut len, mut wait, mut host) = (0usize, false, false);
+    loop {
+        let l = line()?;
+        if l.is_empty() { break }
+        let (k, v) = l.split_once(':').ok_or_else(|| bad("непонятный запрос"))?;
+        let v = v.trim();
+        match k.to_ascii_lowercase().as_str() {
+            "content-length" => len = v.parse().map_err(|_| bad("непонятная длина"))?,
+            "transfer-encoding" => return Err(fail(411, "нужна длина тела (Content-Length)")),
+            "expect" => wait = true,
+            // Чужой сайт, открытый в браузере, не должен доставать до памяти.
+            "host" => { if !local(v) { return Err(fail(403, "служба отвечает только этому компьютеру")) } host = true }
+            "origin" => if !v.strip_prefix("http://").is_some_and(local) { return Err(fail(403, "чужой странице служба не отвечает")) },
+            _ => {}
+        }
+    }
+    if !host { return Err(bad("нужен Host")) }
+    if !matches!(method, "GET" | "POST") { return Err(fail(405, "есть GET и POST")) }
+    if len > BODY { return Err(fail(413, "кусок слишком велик")) }
+    if wait { let _ = c.write_all(b"HTTP/1.1 100 Continue\r\n\r\n"); }
+    let mut body = vec![];
+    r.take(len as u64).read_to_end(&mut body).map_err(|_| bad("обрыв"))?;
+    if body.len() != len { return Err(bad("тело оборвано")) }
+    let (path, q) = url.split_once('?').unwrap_or((url, ""));
+    let query = q.split('&').filter(|x| !x.is_empty()).map(|x| { let (k, v) = x.split_once('=').unwrap_or((x, "")); (plain(k), plain(v)) }).collect();
+    Ok(Ask { method: method.into(), path: path.into(), query, body })
+}
+fn local(h: &str) -> bool {
+    let name = match h.rsplit_once(':') { Some((n, p)) if p.bytes().all(|b| b.is_ascii_digit()) => n, _ => h };
+    matches!(name, "127.0.0.1" | "localhost")
+}
+fn plain(s: &str) -> String {
+    let (b, mut o, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex { Some(x) => { o.push(x); i += 3 } None => { o.push(if b[i] == b'+' { b' ' } else { b[i] }); i += 1 } }
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+fn send(c: &mut TcpStream, r: Reply) -> std::io::Result<()> {
+    let name = match r.code { 200 => "OK", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 411 => "Length Required", 413 => "Content Too Large", 503 => "Service Unavailable", _ => "Internal Server Error" };
+    c.write_all(format!("HTTP/1.1 {} {name}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n", r.code, r.kind, r.body.len()).as_bytes())?;
+    c.write_all(&r.body)?;
+    c.flush()
+}
+
+/// Занять адрес. Слушается только этот компьютер.
+pub fn door(port: u16) -> std::io::Result<TcpListener> { TcpListener::bind((Ipv4Addr::LOCALHOST, port)) }
+
+// ---------- со стороны терминала ----------
+
+/// Работающая служба этой папки.
+pub struct Client { at: String }
+impl Client {
+    /// Есть ли служба у этой папки. Файл мог остаться от упавшей: она не ответит.
+    pub fn find(dir: impl AsRef<Path>) -> Option<Client> {
+        let dir = dir.as_ref().canonicalize().ok()?;
+        let c = Client { at: std::fs::read_to_string(dir.join("service")).ok()? };
+        let (code, b) = c.ask("", &[]).ok()?;
+        let b = String::from_utf8_lossy(&b).into_owned();
+        (code == 200 && b.contains(&format!("\"dir\":{}", api::text(&dir.to_string_lossy())))).then_some(c)
+    }
+    pub fn at(&self) -> &str { &self.at }
+    /// Спросить: путь с вопросом и тело. Отдаёт код ответа и тело ответа.
+    pub fn ask(&self, path: &str, body: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+        let broken = || std::io::Error::other("служба ответила непонятно");
+        let mut c = TcpStream::connect(&self.at)?;
+        c.write_all(format!("POST /{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n\r\n", self.at, body.len()).as_bytes())?;
+        c.write_all(body)?;
+        let mut o = vec![];
+        c.read_to_end(&mut o)?;
+        let k = o.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(broken)?;
+        let code = std::str::from_utf8(&o[..k]).ok().and_then(|h| h.split(' ').nth(1)).and_then(|c| c.parse().ok()).ok_or_else(broken)?;
+        Ok((code, o.split_off(k + 4)))
+    }
+}
+/// Слово, безопасное внутри адреса.
+pub fn wrap(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }

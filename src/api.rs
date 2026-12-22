@@ -114,32 +114,44 @@ pub fn shelves(m: &Memory) -> String {
         m.store.len(), m.words, m.ram(), m.pieces.iter().map(|p| p.bytes as u64).sum::<u64>())
 }
 
-pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
-    let err = |e: Error| format!("{{\"error\":{}}}", q(&e.to_string()));
+/// Вещь названа номером или самим словом.
+fn which(m: &Memory, t: &str) -> Option<Id> {
+    match t.parse::<Id>() { Ok(i) => Some(i).filter(|&i| (i as usize) < m.store.len()), Err(_) => m.read(t.as_bytes()).iter().find(|u| !u.edge).and_then(|u| u.id) }
+}
+pub fn text(t: &str) -> String { q(t) }
+pub fn error(t: &str) -> String { format!("{{\"error\":{}}}", q(t)) }
+pub fn report(r: &Report) -> String { format!("{{\"again\":{},\"born\":{:?},\"bytes\":{}}}", r.again, r.born, r.bytes) }
+/// Отчёт о приёме словами: для терминала, который спрашивает службу.
+pub fn said(r: &str) -> String {
+    if r.contains("\"again\":true") { return "уже знаю, ничего не родилось".into() }
+    let n: Vec<&str> = r.split_once("\"born\":[").and_then(|x| x.1.split_once(']')).map_or(vec![], |x| x.0.split(", ").collect());
+    match n[..] { [s, p, w, f] => format!("знаков {s}, частей {p}, слов {w}, связок {f}"), _ => r.into() }
+}
+/// Кто отвечает: версия и размер памяти.
+pub fn about(m: &Memory, dir: &str) -> String {
+    format!("{{\"name\":\"axmv2\",\"version\":{},\"dir\":{},\"pieces\":{},\"things\":{},\"ram\":{}}}", q(env!("CARGO_PKG_VERSION")), q(dir), m.pieces.len(), m.store.len(), m.ram())
+}
+
+/// Вопросы: память не меняется, спрашивать могут многие сразу. Пусто, если
+/// такого вопроса нет.
+pub fn look(m: &Memory, cmd: &str, arg: &[u8]) -> Option<Vec<u8>> {
     let txt = String::from_utf8_lossy(arg);
-    match cmd {
+    Some(match cmd {
         "kind" => q(kinds::title(kinds::detect(arg))),
-        c if c == "read" || c.starts_with("read:") => {
-            let kind = c.strip_prefix("read:").and_then(kinds::by_name);
-            let k = arg.iter().position(|&b| b == 0).unwrap_or(0);
-            match m.ingest_as(&String::from_utf8_lossy(&arg[..k]), &arg[(k + 1).min(arg.len())..], kind) {
-                Ok(r) => format!("{{\"again\":{},\"born\":{:?},\"bytes\":{}}}", r.again, r.born, r.bytes),
-                Err(e) => err(e),
-            }
-        }
         "ask" => {
             let (terms, places, near) = m.ask(&txt, 6);
             format!("{{\"terms\":{},\"places\":{},\"near\":{}}}",
                 list(&terms, |t| format!("{{\"q\":{},\"seen\":{},\"forms\":{}}}", q(&t.0), t.1.iter().any(|f| f.1 == 1.0), list(t.1.iter().take(16), |f| node(m, f.0, m.count[f.0 as usize])))),
                 list(&places, |p| place(m, p)), list(&near, |x| node(m, x.0, x.2)))
         }
-        "thing" => thing(m, txt.parse().unwrap_or(0)),
+        "thing" => which(m, &txt).map_or("{}".into(), |i| thing(m, i)),
         "made" => {
             // Пусто: собрать всё, что ожидается сильнее прочего; иначе вокруг слова.
             let one = |v: &Variant| { let t = |b: &[u8]| q(&show(b)); format!("{{\"t\":{},\"head\":{},\"tail\":{},\"like\":{},\"sure\":{}}}", t(&v.bytes), t(&v.head), t(&v.tail), t(&v.like), v.score >= crate::assemble::SURE) };
-            match txt.parse::<Id>() {
-                Ok(id) if (id as usize) < m.store.len() => format!("{{\"words\":{},\"after\":{}}}", list(&m.variants_of(id, 16), one), list(m.could_follow(id, 12), |x| node(m, x.0, 0))),
-                _ => {
+            match which(m, &txt) {
+                Some(id) => format!("{{\"words\":{},\"after\":{}}}", list(&m.variants_of(id, 16), one), list(m.could_follow(id, 12), |x| node(m, x.0, 0))),
+                None if !txt.is_empty() => "{\"words\":[],\"after\":[]}".into(),
+                None => {
                     let mut all = vec![];
                     let mut tried: Vec<&[Id]> = vec![];
                     for (i, r) in m.rules.iter().enumerate().rev() {
@@ -153,7 +165,7 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
                 }
             }
         }
-        "phrases" => match std::str::from_utf8(arg).ok().and_then(|t| t.parse::<Id>().ok()).filter(|&i| (i as usize) < m.store.len()) {
+        "phrases" => match which(m, &txt) {
             Some(id) => list(m.phrases(id, 12), |s| {
                 let [l, j, r] = m.spliced_text(&s);
                 let of = |p: u32| q(&m.pieces[m.piece_at(p)].name);
@@ -175,11 +187,26 @@ pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
             list(&all, |p| format!("{{\"m\":{},\"t\":{},\"f\":{},\"by\":{},\"notes\":{}}}", q(p.module), q(p.title), list(&p.fields, |f| format!("[{},{}]", q(f.0), q(f.1))), list(crate::passport::called_by(p.module, &all), q), q(&p.notes)))
         }
         "shelves" => shelves(m),
-        "save" => return m.save(),
+        "save" => return Some(m.save()),
+        _ => return None,
+    }.into_bytes())
+}
+
+pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {
+    let err = |e: Error| error(&e.to_string());
+    match cmd {
+        c if c == "read" || c.starts_with("read:") => {
+            let kind = c.strip_prefix("read:").and_then(kinds::by_name);
+            let k = arg.iter().position(|&b| b == 0).unwrap_or(0);
+            match m.ingest_as(&String::from_utf8_lossy(&arg[..k]), &arg[(k + 1).min(arg.len())..], kind) {
+                Ok(r) => report(&r),
+                Err(e) => err(e),
+            }
+        }
         "load" => match Memory::load(arg) { Ok(n) => { *m = n; "{}".into() } Err(e) => err(e) },
         "reread" => match m.reread() { Ok(n) => { *m = n; "{}".into() } Err(e) => err(e) },
         "reset" => { *m = Memory::new(); "{}".into() }
-        _ => "{\"error\":\"нет такой команды\"}".into(),
+        _ => return look(m, cmd, arg).unwrap_or_else(|| error("нет такой команды").into_bytes()),
     }.into_bytes()
 }
 

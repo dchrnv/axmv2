@@ -15,6 +15,8 @@ Rust, без сторонних библиотек. Внутри нет слов
 
 `память` это папка со снимком и журналом. Тип данных определяется сам; назвать его явно: `read --as games файл` (`self`, `games`, `dense`, `json`, `words`). После обновления движка: `./target/release/axmv2 память reread`.
 
+Служба для других программ: `./target/release/axmv2 память serve`. Готовый файл для Linux: [последняя версия](https://github.com/dchrnv/axmv2/releases/latest).
+
 Страница с тем же движком в браузере:
 
     python3 -m http.server -d page
@@ -36,6 +38,8 @@ Rust, без сторонних библиотек. Внутри нет слов
 | `src/memory.rs` | приём, вопросы, мера нового |
 | `src/disk.rs` | снимок, журнал, много читателей и один писатель |
 | `src/api.rs` | вход для страницы |
+| `src/terminal.rs` | ответы словами |
+| `src/serve.rs` | служба: ответы программам по адресу |
 | `src/passport.rs` | паспорта модулей: чтение и вывод |
 
 Начать отсюда: [GUIDE.md](GUIDE.md), руководство. Паспорта модулей: [PASSPORTS.md](PASSPORTS.md). Подробно: [SPEC.md](SPEC.md). История: [CHANGELOG.md](CHANGELOG.md).

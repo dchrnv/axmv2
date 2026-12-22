@@ -18,8 +18,11 @@ pub mod seek_borders;
 pub mod seek_parts;
 pub mod seek_repeats;
 pub mod seek_signs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod serve;
 pub mod splice;
 pub mod store;
+pub mod terminal;
 pub use memory::{Error, Memory, Report};
 
 /// Показать байты: текстом, а если это не текст, шестнадцатерично.

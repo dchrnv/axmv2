@@ -2,21 +2,22 @@
 //! кто: программа для терминала;
 //! принимает: папку памяти, команду и её слова;
 //! отдаёт: текст на экран;
-//! зовёт: assemble, disk, kinds, memory, passport, store;
-//! меняет: файлы в папке памяти (`read`, `reread`);
+//! зовёт: api, disk, kinds, passport, serve, terminal;
+//! меняет: файлы в папке памяти (`read`, `reread`); если работает служба, просит об этом её;
 //! не делает: не решает, как резать и искать: только зовёт память и печатает;
 //! при замене: свободно: на память и другие модули не влияет.
-use axmv2::{disk::Disk, store::*, Memory};
+use axmv2::{api, disk::Disk, kinds, serve, terminal};
 use std::time::Instant;
-fn top(m: &Memory, shelf: u8, n: usize) -> String {
-    let mut use_ = std::collections::HashMap::new();
-    for s in m.split.values() { for &p in s { *use_.entry(p).or_insert(0u32) += 1 } }
-    let c = |i: Id| if shelf == PART { use_.get(&i).copied().unwrap_or(0) } else { m.count[i as usize] };
-    let mut v: Vec<Id> = (0..m.store.len() as Id).filter(|&i| m.store.on(i, shelf) && (shelf != PART || i >= 256 && !m.store.on(i, SIGN))).collect();
-    let k = v.len();
-    v.sort_by_key(|&i| std::cmp::Reverse(c(i)));
-    format!("{k}: {}", v.iter().take(n).map(|&i| format!("{}·{}", m.store.text(i).replace('\n', "⏎"), c(i))).collect::<Vec<_>>().join(" | "))
-}
+
+const HELP: &str = "axmv2 <папка> read [--as self|games|dense|json|words] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>
+axmv2 <папка> serve [порт] | stop | unit
+axmv2 guide | passport [модуль] | version";
+
+fn die(t: impl std::fmt::Display) -> ! { eprintln!("{t}"); std::process::exit(1) }
+
+/// Длинный ответ могут оборвать, например `| head`: это не ошибка.
+fn say(t: &str) { use std::io::Write; let _ = std::io::stdout().write_all(t.as_bytes()); }
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     // Справка памяти не касается.
@@ -37,79 +38,94 @@ fn main() {
             }
             return
         }
+        Some("version") if a.len() == 1 => { println!("{}", env!("CARGO_PKG_VERSION")); return }
         _ => {}
     }
-    if a.len() < 2 { eprintln!("axmv2 <папка> read [--as self|games|dense|json|words] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>\naxmv2 guide | passport [модуль]"); return }
+    if a.len() < 2 { die(HELP) }
+    let (dir, cmd, rest) = (&a[0], a[1].as_str(), &a[2..]);
+    if !["read", "ask", "shelves", "make", "reread", "new", "serve", "stop", "unit"].contains(&cmd) { die(format!("не знаю такой команды: {cmd}\n{HELP}")) }
+    if cmd == "unit" { return unit(dir, rest) }
+    match (serve::Client::find(dir), cmd) {
+        (Some(s), "serve") => println!("служба уже работает: http://{}", s.at()),
+        (Some(s), _) => remote(&s, cmd, rest),
+        (None, "stop") => println!("служба не работает"),
+        (None, _) => local(dir, cmd, rest),
+    }
+}
+
+/// Тип данных, названный человеком, и остальные слова.
+fn kind(rest: &[String]) -> (Option<&str>, &[String]) {
+    match rest {
+        [k, name, rest @ ..] if k == "--as" => { if kinds::by_name(name).is_none() { die(format!("не знаю такого типа: {name}")) } (Some(name), rest) }
+        rest => (None, rest),
+    }
+}
+fn name(f: &str) -> &str { f.rsplit('/').next().unwrap() }
+
+/// Без службы: открыть папку самим.
+fn local(dir: &str, cmd: &str, rest: &[String]) {
     let t = Instant::now();
-    let mut d = Disk::open(&a[0]).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+    let mut d = Disk::open(dir).unwrap_or_else(|e| die(e));
     eprintln!("открыто за {:?}, досчитано из журнала кусков: {}", t.elapsed(), d.replayed);
-    match a[1].as_str() {
+    match cmd {
+        "serve" => {
+            let port = rest.first().map_or(serve::PORT, |p| p.parse().unwrap_or_else(|_| die("порт это число")));
+            let door = serve::door(port).unwrap_or_else(|e| die(format!("адрес 127.0.0.1:{port} занять не удалось ({e}). Другой порт: axmv2 {dir} serve {}", port.saturating_add(1))));
+            if let Ok(at) = door.local_addr() { println!("служба работает: http://{at}\nостановить: Ctrl+C или axmv2 {dir} stop") }
+            if let Err(e) = serve::Service::new(d).run(door) { die(e) }
+        }
         "read" => {
-            let (kind, files) = match &a[2..] {
-                [k, name, rest @ ..] if k == "--as" => match axmv2::kinds::by_name(name) {
-                    Some(k) => (Some(k), rest),
-                    None => { eprintln!("не знаю такого типа: {name}"); return }
-                },
-                rest => (None, rest),
-            };
+            let (k, files) = kind(rest);
+            let mut bad = false;
             for f in files {
-                let b = match std::fs::read(f) { Ok(b) => b, Err(e) => { eprintln!("{f}: {e}"); continue } };
+                let b = match std::fs::read(f) { Ok(b) => b, Err(e) => { eprintln!("{f}: {e}"); bad = true; continue } };
                 let t = Instant::now();
-                match d.ingest(f.rsplit('/').next().unwrap(), &b, kind) {
+                match d.ingest(name(f), &b, k.and_then(kinds::by_name)) {
                     Ok(r) if r.again => println!("{f}: уже знаю, ничего не родилось ({:?})", t.elapsed()),
-                    Ok(r) => println!("{f} ({}): знаков {}, частей {}, слов {}, связок {} ({:?})", axmv2::kinds::title(d.mem.rules[d.mem.pieces[r.piece].rule as usize].kind), r.born[0], r.born[1], r.born[2], r.born[3], t.elapsed()),
-                    Err(e) => eprintln!("{f}: {e}"),
+                    Ok(r) => println!("{f} ({}): знаков {}, частей {}, слов {}, связок {} ({:?})", kinds::title(d.mem.rules[d.mem.pieces[r.piece].rule as usize].kind), r.born[0], r.born[1], r.born[2], r.born[3], t.elapsed()),
+                    Err(e) => { eprintln!("{f}: {e}"); bad = true }
                 }
             }
-            if let Err(e) = d.checkpoint() { eprintln!("{e}") }
+            if let Err(e) = d.checkpoint() { die(e) }
+            if bad { std::process::exit(1) }
         }
         "reread" => {
             let t = Instant::now();
-            match d.mem.reread() {
-                Ok(m) => { d.mem = m; println!("перечитано кусков: {} ({:?})", d.mem.pieces.len(), t.elapsed()) }
-                Err(e) => { eprintln!("{e}"); return }
-            }
-            if let Err(e) = d.checkpoint() { eprintln!("{e}") }
+            d.mem = d.mem.reread().unwrap_or_else(|e| die(e));
+            println!("перечитано кусков: {} ({:?})", d.mem.pieces.len(), t.elapsed());
+            if let Err(e) = d.checkpoint() { die(e) }
         }
-        "make" => {
-            let m = &d.mem;
-            let show = |v: &axmv2::memory::Variant| println!("{}  ({}+{}, как {})", axmv2::show(&v.bytes), axmv2::show(&v.head), axmv2::show(&v.tail), axmv2::show(&v.like));
-            if let Some(w) = a.get(2) {
-                match m.read(w.as_bytes()).iter().find_map(|u| u.id) {
-                    Some(id) => {
-                        m.variants_of(id, 20).iter().for_each(show);
-                        println!("после него могло бы стоять: {}", m.could_follow(id, 15).iter().map(|x| m.store.text(x.0)).collect::<Vec<_>>().join(", "));
-                        for s in m.phrases(id, 12) { let [l, j, r] = m.spliced_text(&s).map(|t| t.replace(['\n', '\r', '\u{c}'], " ")); println!("— {l}[{j}]{r}") }
-                    }
-                    None => match m.would_make(w.as_bytes()).filter(|v| v.score >= axmv2::assemble::WEAK) { Some(v) => { println!("не встречалось, но складывается:"); show(&v) } None => println!("не встречалось и не складывается") },
-                }
-            } else { for i in 0..m.rules.len() { m.variants(i, None, 30).iter().for_each(show) } }
-        }
-        "shelves" => {
-            let m = &d.mem;
-            for r in &m.rules { println!("границы: {:?}", r.edges.iter().map(|&e| m.store.text(e)).collect::<String>()) }
-            for (n, s) in [("знаки", SIGN), ("части", PART), ("слова", WORD), ("связки", PHRASE)] { println!("{n} {}\n", top(m, s, 60)) }
-            let mut tw: Vec<_> = m.twin.iter().map(|(&a, b)| m.store.text(a) + "→" + &b.iter().map(|&b| m.store.text(b)).collect::<String>()).collect();
-            tw.sort();
-            println!("двойники {}\nпамять {} КБ, файл {} КБ", tw.join(" "), m.ram() / 1024, m.save().len() / 1024);
-        }
-        "ask" => {
-            let q = a[2..].join(" ");
-            let t = Instant::now();
-            let (terms, places, near) = d.mem.ask(&q, 5);
-            let dt = t.elapsed();
-            let m = &d.mem;
-            for (w, f) in &terms { println!("{w}: {}", f.iter().take(12).map(|x| m.store.text(x.0)).collect::<Vec<_>>().join(", ")) }
-            println!("рядом: {}", near.iter().map(|x| format!("{}·{}", m.store.text(x.0), x.2)).collect::<Vec<_>>().join(", "));
-            if let Some(f) = terms.first().and_then(|t| t.1.first()) { println!("на том же месте: {}", m.instead(f.0, 10).iter().map(|x| m.store.text(x.0)).collect::<Vec<_>>().join(", ")) }
-            for p in places { println!("— [{} {}%] {}", m.pieces[p.piece].name, (p.at - m.pieces[p.piece].start) as u64 * 100 / (m.pieces[p.piece].end - m.pieces[p.piece].start) as u64, m.text(p.from, p.to)) }
-            println!("{dt:?}");
-        }
-        "new" => {
-            let u = d.mem.read(a[2..].join(" ").as_bytes());
-            for (u, s) in u.iter().zip(d.mem.surprise(&u)) { if !u.edge { print!("{}[{s:.0}{}] ", axmv2::show(&u.bytes), if u.id.is_none() { "*" } else { "" }) } }
-            println!();
-        }
-        _ => eprintln!("не знаю такой команды"),
+        _ => if let Some(t) = terminal::answer(&d.mem, cmd, rest) { say(&t) },
     }
+}
+
+/// Служба работает: спросить её.
+fn remote(s: &serve::Client, cmd: &str, rest: &[String]) {
+    let ask = |path: &str, body: &[u8]| match s.ask(path, body) {
+        Ok((200, b)) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        Ok((_, b)) => Err(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) => Err(format!("служба не ответила: {e}")),
+    };
+    match cmd {
+        "read" => {
+            let (k, files) = kind(rest);
+            let mut bad = false;
+            for f in files {
+                let r = std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| ask(&format!("read?name={}{}", serve::wrap(name(f)), k.map_or(String::new(), |k| format!("&as={}", serve::wrap(k)))), &b));
+                match r { Ok(t) => println!("{f}: {}", api::said(&t)), Err(e) => { eprintln!("{f}: {e}"); bad = true } }
+            }
+            if bad { std::process::exit(1) }
+        }
+        "stop" => { ask("stop", &[]).unwrap_or_else(|e| die(e)); println!("память сохранена, служба остановлена") }
+        "reread" => { ask("reread", &[]).unwrap_or_else(|e| die(e)); println!("память перечитала себя") }
+        _ => say(&ask("terminal", [&[cmd.to_string()], rest].concat().join("\0").as_bytes()).unwrap_or_else(|e| die(e))),
+    }
+}
+
+/// Описание для systemd: служба сама стартует при входе в систему.
+fn unit(dir: &str, rest: &[String]) {
+    let full = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|e| die(format!("{}: {e}", p.display()))).to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    let me = std::env::current_exe().unwrap_or_else(|e| die(e));
+    let port = rest.first().map_or(serve::PORT, |p| p.parse().unwrap_or_else(|_| die("порт это число")));
+    print!("[Unit]\nDescription=Axiom memory\n\n[Service]\nExecStart=\"{}\" \"{}\" serve {port}\nExecStop=\"{0}\" \"{1}\" stop\nRestart=on-failure\nRestartSec=5\nTimeoutStopSec=120\n\n[Install]\nWantedBy=default.target\n", full(&me).replace('$', "$$"), full(dir.as_ref()).replace('$', "$$"));
 }

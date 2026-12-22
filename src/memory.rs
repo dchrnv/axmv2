@@ -279,6 +279,11 @@ impl Memory {
     }
     /// Слово, чьё тело сложено прямо из знаков.
     pub fn signs_of(&self, id: Id) -> Vec<Id> { if self.store.on(id, SIGN) { vec![id] } else { self.store.body(id).to_vec() } }
+    /// Слово ли это в куске с таким правилом. Полка общая на всю память: точка,
+    /// которая в одном тексте граница, в другом бывает словом.
+    pub fn is_word_in(&self, id: Id, edges: &[Id]) -> bool {
+        self.is_word(id) && !if self.store.on(id, SIGN) { edges.contains(&id) } else { self.store.on(id, GAP) && self.store.body(id).iter().all(|s| edges.contains(s)) }
+    }
     pub fn is_word(&self, id: Id) -> bool { id != NONE && (self.store.on(id, WORD) || !self.store.on(id, GAP)) }
 
     /// Слова нового куска и, если их мало, недавние слова с теми же границами.
@@ -430,11 +435,13 @@ impl Memory {
         self.at(rare).filter(|&p| p as usize >= k && self.row[p as usize - k..].starts_with(b)).map(|p| p - k as u32).take(cap).collect()
     }
     pub fn next_word(&self, mut p: usize) -> Option<Id> {
-        for _ in 0..4 { p += 1; let x = *self.row.get(p)?; if x == NONE { return None } if self.is_word(x) { return Some(x) } }
+        let edges = &self.rules[self.pieces.get(self.piece_at(p as u32))?.rule as usize].edges;
+        for _ in 0..4 { p += 1; let x = *self.row.get(p)?; if x == NONE { return None } if self.is_word_in(x, edges) { return Some(x) } }
         None
     }
     pub fn prev_word(&self, mut p: usize) -> Option<Id> {
-        for _ in 0..4 { if p == 0 { return None } p -= 1; let x = self.row[p]; if x == NONE { return None } if self.is_word(x) { return Some(x) } }
+        let edges = &self.rules[self.pieces.get(self.piece_at(p as u32))?.rule as usize].edges;
+        for _ in 0..4 { if p == 0 { return None } p -= 1; let x = self.row[p]; if x == NONE { return None } if self.is_word_in(x, edges) { return Some(x) } }
         None
     }
 
@@ -771,7 +778,8 @@ impl Memory {
             if pairs.len() > WINDOW { break }
             for q in p.start as usize..p.end as usize {
                 let (Some(&g), Some(&b)) = (self.row.get(q + 1), self.row.get(q + 2)) else { continue };
-                if Some(g) == gap && self.is_word(self.row[q]) && self.is_word(b) { pairs.push((self.row[q], b)) }
+                let edges = &self.rules[p.rule as usize].edges;
+                if Some(g) == gap && self.is_word_in(self.row[q], edges) && self.is_word_in(b, edges) { pairs.push((self.row[q], b)) }
             }
         }
         holes(&pairs, &assemble::LINKS, Some(&HashSet::from([id]))).into_iter().take(top).map(|h| (h.tail, h.because)).collect()

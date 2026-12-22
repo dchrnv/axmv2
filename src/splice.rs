@@ -45,7 +45,7 @@ impl Memory {
             // Последний знак перед словом, кроме самого разделителя.
             let (mut last, mut prev) = (None, NONE);
             for &x in &self.row[p.start as usize..(p.end as usize).min(p.start as usize + 1_000_000)] {
-                if self.is_word(x) {
+                if self.is_word_in(x, edges) {
                     glued.entry(prev).or_default().0 += 1;
                     for s in if self.store.on(x, SIGN) { vec![x] } else { self.store.body(x).to_vec() } { *n.entry(s).or_default() += 1 }
                     if let Some(e) = last { *stat.entry(e).or_default().entry(first(x)).or_default() += 1 }
@@ -72,12 +72,13 @@ impl Memory {
     fn line(&self, p: usize, ends: &HashSet<Id>) -> Option<Line> {
         let k = &self.pieces[self.piece_at(p as u32)];
         let (lo, hi) = (k.start as usize, k.end as usize);
+        let edges = &self.rules[k.rule as usize].edges;
         let (mut a, mut b) = (p, p);
         let far = LONG * 4;
         while a > lo && !ends.contains(&self.row[a - 1]) { a -= 1; if p - a > far { return None } }
         while b < hi && !ends.contains(&self.row[b]) { b += 1; if b - p > far { return None } }
-        while b < hi && !self.is_word(self.row[b]) && self.rules[k.rule as usize].edges.first() != Some(&self.row[b]) && self.row[b] != b'\n' as Id { b += 1 }
-        let words: Vec<usize> = (a..b).filter(|&i| self.is_word(self.row[i])).collect();
+        while b < hi && !self.is_word_in(self.row[b], edges) && edges.first() != Some(&self.row[b]) && self.row[b] != b'\n' as Id { b += 1 }
+        let words: Vec<usize> = (a..b).filter(|&i| self.is_word_in(self.row[i], edges)).collect();
         (words.len() >= SHORT && words.len() <= LONG).then(|| Line { from: words[0], to: b, words })
     }
     fn weigh(&self, w: Id) -> f64 { ((self.words as f64 + 1.0) / (self.count[w as usize] as f64 + 1.0)).log2() }

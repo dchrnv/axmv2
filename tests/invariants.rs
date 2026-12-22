@@ -286,3 +286,20 @@ fn phrases_are_spliced_from_two_and_not_stored() {
     }
     assert_eq!(m.save(), was);
 }
+
+#[test]
+fn a_border_stays_a_border_when_it_is_a_word_elsewhere() {
+    let mut m = Memory::new();
+    let w = ["ветер", "море", "лес", "город", "зима", "птица", "камень", "огонь", "снег", "поле", "мост", "дом", "сад", "река", "гора", "туман", "парус", "волна", "окно", "тень"];
+    let mut r = 7usize;
+    let t: String = (0..3000).map(|_| { r = (r * 1_103_515_245 + 12_345) % 2_147_483_648; format!("{}{} ", w[(r >> 16) % w.len()], if r >> 20 & 3 == 0 { "." } else { "" }) }).collect();
+    m.ingest("текст", t.as_bytes()).unwrap();
+    let dot = b'.' as Id;
+    assert!(m.rules[0].edges.contains(&dot));
+    // Другой кусок положил точку ещё и на полку слов.
+    m.store.shelf[dot as usize] |= WORD;
+    let p = m.row.iter().position(|&x| x == dot).unwrap();
+    assert_ne!(m.next_word(p - 1), Some(dot));
+    assert_ne!(m.prev_word(p + 1), Some(dot));
+    assert!(!m.is_word_in(dot, &m.rules[0].edges));
+}

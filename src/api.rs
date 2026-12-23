@@ -2,7 +2,7 @@
 //! кто: переводит вопросы программ в вызовы памяти, а ответы в JSON;
 //! принимает: имя команды и байты;
 //! отдаёт: JSON; для `save` байты снимка;
-//! зовёт: assemble, focus, kinds, memory, passport, sense, sleep, splice, store, times;
+//! зовёт: assemble, focus, frames, kinds, memory, passport, sense, sleep, splice, store, times;
 //! меняет: память (`read`, `load`, `reread`, `reset`);
 //! не делает: сам ничего не решает и не ищет;
 //! при замене: имена команд и полей JSON держит страница: менять их вместе с `page/`.
@@ -205,6 +205,17 @@ pub fn weigh(m: &Memory, sense: Option<&crate::sense::Sense>, goal: &str, varian
     format!("{{\"sense\":{},\"stale\":{},\"variants\":{}}}", sense.is_some(), sense.is_none_or(|s| s.fatigue(m) > 0), list(v.into_iter().flatten().zip(variants), |((s, a), t)| format!("{{\"t\":{},\"score\":{s:.2},\"ahead\":{a:.3}}}", q(t))))
 }
 
+/// Узоры: строения, замены слова или такой же узор, что во фразе.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pattern(m: &Memory, f: &crate::frames::Frames, text: &str) -> String {
+    let seen = |s: &crate::frames::Seen| { let [a, b] = s.text(m); format!("{{\"piece\":{},\"kind\":{},\"a\":{},\"b\":{}}}", q(&m.pieces[s.piece].name), q(s.kind(m)), q(&a), q(&b)) };
+    let words: Vec<_> = m.read(text.as_bytes()).into_iter().filter(|u| !u.edge).collect();
+    match &words[..] {
+        [] => { let v = f.forms(m); format!("{{\"seen\":{},\"forms\":{}}}", f.len(), list(&v, |(t, n, p)| format!("{{\"form\":{},\"n\":{n},\"pieces\":{}}}", q(t), p.len()))) }
+        [w] => format!("{{\"swaps\":{}}}", list(w.id.map_or(vec![], |i| f.swaps(m, i)).iter().take(40), |(w, s)| format!("{{\"t\":{},\"n\":{},\"places\":{}}}", q(&m.store.text(*w)), s.len(), list(s.iter().take(3), &seen)))),
+        _ => match f.like(m, text) { None => "{}".into(), Some((p, _, v)) => format!("{{\"form\":{},\"places\":{}}}", q(&p.form()), list(&v, &seen)) },
+    }
+}
 /// Что с памятью сейчас: на ногах, дремлет или учится, насколько устала, что было недавно.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn state(now: &str, round: usize, rounds: usize, fatigue: u64, plugged: bool, times: &[crate::times::Moment]) -> String {

@@ -148,6 +148,8 @@ fn it_learns_and_keeps_a_goal() {
         // Сон отпускает и чутьё; после него ответ тот же.
         std::thread::sleep(std::time::Duration::from_millis(900));
         assert_eq!(get(at, &weigh), first);
+        assert!(get(at, "/pattern").contains("\"forms\":["));
+        assert!(get(at, &format!("/pattern?q={}", wrap("у моря дом у моря сад"))).starts_with("HTTP/1.1 200"));
         assert!(get(at, "/path?from=x").starts_with("HTTP/1.1 400") && get(at, "/weigh?goal=x").starts_with("HTTP/1.1 400"));
     });
 }

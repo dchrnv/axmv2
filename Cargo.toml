@@ -1,6 +1,6 @@
 [package]
 name = "axmv2"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 description = "Axiom: content-addressed memory of primitives with real shelves"
 repository = "https://github.com/dchrnv/axmv2"

@@ -14,10 +14,13 @@ pub mod assemble;
 pub mod disk;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod focus;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod frames;
 pub mod kinds;
 pub mod memory;
 pub mod passport;
 pub mod seek_borders;
+pub mod seek_frames;
 pub mod seek_parts;
 pub mod seek_repeats;
 pub mod seek_signs;

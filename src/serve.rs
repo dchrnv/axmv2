@@ -2,7 +2,7 @@
 //! кто: держит память открытой и отвечает программам по адресу на этом компьютере;
 //! принимает: запросы HTTP: вопрос в адресе или в теле, новый файл в теле;
 //! отдаёт: JSON, а на вопросы терминала текст;
-//! зовёт: api, disk, kinds, memory, sense, sleep, terminal, times;
+//! зовёт: api, disk, frames, kinds, memory, sense, sleep, terminal, times;
 //! меняет: память и её папку (`read`, `reread`, `save`), чутьё (`learn`), файл `service` с адресом;
 //! не делает: не слушает сеть; не стирает и не подменяет память; не отвечает страницам чужих сайтов;
 //! при замене: адреса и поля ответов держат внешние программы: их можно добавлять, но не менять.
@@ -16,7 +16,7 @@
 //! Принятое сразу попадает в журнал, снимок пишется после паузы, и вопросам
 //! он почти не мешает.
 
-use crate::{api, disk::{give_back, Disk}, kinds, memory::{Error, Memory}, sense::{self, Sense}, sleep::{self, Night}, terminal, times::Times};
+use crate::{api, disk::{give_back, Disk}, frames::Frames, kinds, memory::{Error, Memory}, sense::{self, Sense}, sleep::{self, Night}, terminal, times::Times};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ const CROWD: usize = 64;
 const BODY: usize = 1 << 28;
 const HEAD: u64 = 16 * 1024;
 
-pub struct Service { disk: RwLock<Disk>, sense: Mutex<Option<Arc<Sense>>>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize, work: AtomicUsize, night: Mutex<Option<Night>>, tired: AtomicU64, phase: AtomicU32, woken: Mutex<Option<Instant>>, turn: AtomicU64, power: fn() -> bool, asked: AtomicU64, bell: (Mutex<()>, Condvar), focus: Duration }
+pub struct Service { disk: RwLock<Disk>, sense: Mutex<Option<Arc<Sense>>>, frames: Mutex<Option<Arc<Frames>>>, writer: Mutex<()>, dir: PathBuf, dirty: AtomicU64, saved: AtomicU64, stop: AtomicBool, busy: AtomicUsize, work: AtomicUsize, night: Mutex<Option<Night>>, tired: AtomicU64, phase: AtomicU32, woken: Mutex<Option<Instant>>, turn: AtomicU64, power: fn() -> bool, asked: AtomicU64, bell: (Mutex<()>, Condvar), focus: Duration }
 
 struct Ask { method: String, path: String, query: Vec<(String, String)>, body: Vec<u8> }
 struct Reply { code: u16, kind: &'static str, body: Vec<u8> }
@@ -56,7 +56,7 @@ impl Service {
         let dir = disk.dir().canonicalize().unwrap_or_else(|_| disk.dir().into());
         // Досчитанное из журнала ещё не в снимке.
         let dirty = AtomicU64::new((disk.replayed > 0) as u64);
-        Service { disk: RwLock::new(disk), sense: Mutex::new(None), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0), work: AtomicUsize::new(0), night: Mutex::new(None), tired: AtomicU64::new(UNKNOWN), phase: AtomicU32::new(AWAKE), woken: Mutex::new(None), turn: AtomicU64::new(0), power: sleep::plugged, asked: AtomicU64::new(0), bell: (Mutex::new(()), Condvar::new()), focus: FOCUS }
+        Service { disk: RwLock::new(disk), sense: Mutex::new(None), frames: Mutex::new(None), writer: Mutex::new(()), dir, dirty, saved: AtomicU64::new(0), stop: AtomicBool::new(false), busy: AtomicUsize::new(0), work: AtomicUsize::new(0), night: Mutex::new(None), tired: AtomicU64::new(UNKNOWN), phase: AtomicU32::new(AWAKE), woken: Mutex::new(None), turn: AtomicU64::new(0), power: sleep::plugged, asked: AtomicU64::new(0), bell: (Mutex::new(()), Condvar::new()), focus: FOCUS }
     }
     /// Сколько тишины до сна.
     pub fn focus(mut self, t: Duration) -> Self { self.focus = t; self }
@@ -115,6 +115,7 @@ impl Service {
                     if self.dirty.load(SeqCst) == self.saved.load(SeqCst) && disk.settled() { if let Err(e) = disk.rest() { eprintln!("сон не удался: {e}") } }
                 }
                 if let Ok(mut s) = self.sense.lock() { *s = None }
+                if let Ok(mut f) = self.frames.lock() { *f = None }
                 asleep = true;
                 self.phase.store(RESTS, SeqCst);
             }
@@ -204,6 +205,12 @@ impl Service {
         if s.is_none() { *s = Sense::load(&self.dir.join(sense::FILE))?.map(Arc::new) }
         Ok(s.clone())
     }
+    /// Узоры собираются при первом вопросе о них и дополняются после чтения.
+    fn frames(&self, m: &Memory) -> Result<Arc<Frames>, Error> {
+        let mut f = self.frames.lock().map_err(|_| Error::Damaged("прежняя запись сорвалась"))?;
+        if !f.as_ref().is_some_and(|f| f.fresh(m)) { *f = Some(Arc::new(Frames::of(&self.dir, m)?)) }
+        Ok(f.clone().unwrap())
+    }
     /// Учиться сейчас, не дожидаясь тишины. Вопросы и приём этого не ждут.
     fn learn(&self) -> Reply {
         // Уснувшая сама проснётся от этого запроса и уступит начатое.
@@ -269,6 +276,10 @@ impl Service {
                 let (Some(from), Some(goal)) = (get("from"), get("goal")) else { return fail(400, "нужны начало и цель: /path?from=…&goal=…") };
                 match self.disk.read() { Ok(d) => json(200, api::path(&d.mem, from, goal)), Err(e) => lost(e) }
             }
+            "pattern" => {
+                let text = if post { String::from_utf8_lossy(&a.body).into_owned() } else { get("q").unwrap_or("").into() };
+                match self.disk.read() { Ok(d) => match self.frames(&d.mem) { Ok(f) => json(200, api::pattern(&d.mem, &f, &text)), Err(e) => fail(500, &e.to_string()) }, Err(e) => lost(e) }
+            }
             "weigh" => {
                 let text = String::from_utf8_lossy(&a.body);
                 let v: Vec<&str> = a.query.iter().filter(|x| x.0 == "v").map(|x| x.1.as_str()).chain(text.lines().filter(|l| !l.trim().is_empty())).collect();
@@ -287,6 +298,9 @@ impl Service {
                     let t = match Times::new(&self.dir).all() { Ok(t) => t, Err(e) => return fail(500, &e.to_string()) };
                     let f = self.fatigue();
                     return match self.disk.read() { Ok(d) => Reply { code: 200, kind: "text/plain; charset=utf-8", body: terminal::state(&d.mem, &now, f, (self.power)(), &t).into() }, Err(e) => lost(e) }
+                }
+                if cmd == "pattern" {
+                    return match self.disk.read() { Ok(d) => match self.frames(&d.mem) { Ok(f) => Reply { code: 200, kind: "text/plain; charset=utf-8", body: terminal::pattern(&d.mem, &f, &w).into() }, Err(e) => fail(500, &e.to_string()) }, Err(e) => lost(e) }
                 }
                 let s = if cmd == "weigh" { match self.sense() { Ok(s) => s, Err(e) => return fail(500, &e.to_string()) } } else { None };
                 match self.disk.read() {

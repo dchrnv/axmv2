@@ -543,3 +543,55 @@ fn the_chronicle_keeps_the_hour() {
     let at = |when, zone| Moment { when, zone, what: None, of: 0, much: 0 }.text();
     assert_eq!([at(0, 0), at(1_709_164_800, 60), at(1_798_761_599, 60), at(0, -60)], ["1970-01-01 00:00", "2024-02-29 01:00", "2027-01-01 00:59", "1969-12-31 23:00"]);
 }
+
+#[test]
+fn patterns_have_no_names() {
+    use axmv2::{frames::{Frames, FILE}, seek_frames::seek};
+    // Одно строение у разных слов; порядок важен, соседство нет.
+    let ids = |t: &str| { let mut n: Vec<String> = vec![]; t.split(' ').map(|w| n.iter().position(|x| x == w).unwrap_or_else(|| { n.push(w.into()); n.len() - 1 }) as u32).collect::<Vec<_>>() };
+    let form = |t: &str| seek(&ids(t)).iter().map(|f| f.form()).collect::<Vec<_>>();
+    assert_eq!(form("a b c d e x a b y d e"), ["=~="]);
+    assert_eq!(form("у моря стоит старый дом и у моря стоит новый дом и"), form("e4 e5 Nf3 Nc6 Bb5 a6 e4 e5 Nf3 Nf6 Bb5 a6"));
+    assert_eq!(form("a b d e x a b c d e"), ["=+="]);
+    assert_eq!(form("a b c d e x a b d e"), ["=-="]);
+    assert_eq!(form("a b c d e f g x a b y d e z g"), ["=~=~="]);
+    assert!(form("a b c d e f g h").is_empty() && form("a b c d e a b c d e").is_empty(), "простой повтор узором с заменой не считается");
+    // Перемешанный ряд узоров почти не даёт.
+    let row: Vec<u32> = (0..6400u32).map(|i| if i % 8 == 4 || i % 32 > 15 { 10_000 + i } else { (i % 8) + i / 32 * 8 }).collect();
+    let mut z = row.clone();
+    let mut x = 77u64;
+    for b in z.chunks_mut(32) { for i in (1..b.len()).rev() { x ^= x << 13; x ^= x >> 7; x ^= x << 17; b.swap(i, (x % (i as u64 + 1)) as usize) } }
+    let (n, k) = (seek(&row).len(), seek(&z).len());
+    assert!(n == 200 && k * 5 < n, "{n} и {k}");
+    // В памяти: узор виден из чужого текста, слова берутся по местам.
+    let mut m = Memory::new();
+    m.ingest("a", format!("{}на горе стоит белый храм и на горе стоит чёрный храм и {}", verse(200), verse(201)).as_bytes()).unwrap();
+    let f = Frames::default().grow(&m);
+    let before = m.save();
+    let (said, _, seen) = f.like(&m, "в этом теле живёт в этом доме живёт").unwrap();
+    assert_eq!(said.form(), "=~=");
+    assert!(!seen.is_empty());
+    let white = m.read("белый".as_bytes())[0].id.unwrap();
+    let black = m.read("чёрный".as_bytes())[0].id.unwrap();
+    let s = f.swaps(&m, white);
+    assert_eq!(s.iter().map(|x| x.0).collect::<Vec<_>>(), [black]);
+    let [x, y] = s[0].1[0].text(&m);
+    assert!(x.contains("горе стоит [белый] храм") && y.contains("горе стоит [чёрный] храм"), "{x} | {y}");
+    assert!(f.like(&m, "ни одного общего слова").is_none());
+    assert!(m.save() == before);
+    // Файл, порча, дополнение новым.
+    let d = dir("frames");
+    std::fs::create_dir_all(&d).unwrap();
+    let all = |f: &Frames, m: &Memory| { let mut v = vec![]; f.each(m, |s| v.push(format!("{s:?}"))); v };
+    let was = all(&Frames::of(&d, &m).unwrap(), &m);
+    assert_eq!(all(&Frames::load(&d.join(FILE)).unwrap().unwrap(), &m), was);
+    m.ingest("b", verse(900).as_bytes()).unwrap();
+    let old = Frames::load(&d.join(FILE)).unwrap().unwrap();
+    assert!(!old.fresh(&m));
+    let grown = Frames::of(&d, &m).unwrap();
+    assert!(grown.fresh(&m) && grown.len() >= old.len());
+    assert_eq!(all(&grown, &m), all(&Frames::default().grow(&m), &m), "дополненное не отличается от собранного сразу");
+    let good = std::fs::read(d.join(FILE)).unwrap();
+    for at in [0, 9, good.len() / 2, good.len() - 1] { let mut b = good.clone(); b[at] ^= 8; std::fs::write(d.join(FILE), &b).unwrap(); assert!(Frames::load(&d.join(FILE)).is_err()); }
+    assert_eq!(all(&Frames::of(&d, &m).unwrap(), &m), all(&grown, &m), "испорченный файл собирается заново");
+}

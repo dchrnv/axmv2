@@ -2,7 +2,7 @@
 //! кто: пишет ответы памяти словами, чтобы их читал человек;
 //! принимает: память, команду и её слова;
 //! отдаёт: текст или пусто, если такой команды нет;
-//! зовёт: assemble, focus, memory, sense, sleep, store, times;
+//! зовёт: assemble, focus, frames, memory, sense, sleep, store, times;
 //! меняет: ничего;
 //! не делает: не печатает сам: один и тот же текст отдают и программа, и служба;
 //! при замене: свободно: другие модули от вида текста не зависят.
@@ -64,6 +64,30 @@ pub fn answer(m: &Memory, cmd: &str, a: &[String]) -> Option<String> {
     Some(o)
 }
 
+/// Узоры: без слов все строения, на одно слово его замены, на фразу такой же узор.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pattern(m: &Memory, f: &crate::frames::Frames, a: &[String]) -> String {
+    let mut o = String::new();
+    let text = a.join(" ");
+    let name = |s: &crate::frames::Seen| m.pieces[s.piece].name.clone();
+    let known: Vec<_> = m.read(text.as_bytes()).into_iter().filter(|u| !u.edge).collect();
+    if known.is_empty() {
+        let v = f.forms(m);
+        say!(o, "узоров {}, разных строений {}\n= то же, ~ заменено, + вставлено, - пропущено\n", f.len(), v.len());
+        for (t, n, p) in v.iter().take(20) { say!(o, "{t}  встреч {n}, текстов {}", p.len()) }
+    } else if known.len() == 1 {
+        let Some(id) = known[0].id else { return "такого слова память не встречала\n".into() };
+        let v = f.swaps(m, id);
+        if v.is_empty() { say!(o, "на месте этого слова замен не видела") }
+        for (w, s) in v.iter().take(12) { let [x, y] = s[0].text(m); say!(o, "{}·{}\n    [{}] {x} | {y}", m.store.text(*w), s.len(), name(&s[0])) }
+    } else {
+        match f.like(m, &text) {
+            None => say!(o, "узора с заменой во фразе не видно"),
+            Some((p, _, v)) => { say!(o, "узор {}{}", p.form(), if v.is_empty() { ", в прочитанном такого нет" } else { "" }); for s in v.iter().take(12) { let [x, y] = s.text(m); say!(o, "    [{}] {x} | {y}", name(s)) } }
+        }
+    }
+    o
+}
 /// Состояние: усталость и последние события хроники.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn state(m: &Memory, now: &str, fatigue: u64, plugged: bool, times: &[crate::times::Moment]) -> String {

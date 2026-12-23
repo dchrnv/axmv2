@@ -2,7 +2,7 @@
 //! кто: хранит память на диске и переживает обрыв записи;
 //! принимает: память или новый кусок;
 //! отдаёт: память после перезапуска;
-//! зовёт: array, memory, store;
+//! зовёт: array, memory, store, times;
 //! меняет: файлы `snapshot.ax` и `journal.ax`;
 //! не делает: не решает, что хранить: пишет всё, что принято;
 //! при замене: новое кладётся новым разделом; старые файлы обязаны открываться.
@@ -126,6 +126,7 @@ pub use native::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
+    use crate::times::{Times, What};
     use crate::array::{bytes_of, Array, Plain, STEP};
     use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, RwLock}};
 
@@ -338,7 +339,7 @@ mod native {
         }
     }
 
-    pub struct Disk { dir: PathBuf, log: fs::File, pub mem: Memory, pub replayed: usize }
+    pub struct Disk { dir: PathBuf, log: fs::File, pub mem: Memory, pub replayed: usize, times: Times }
 
     impl Disk {
         pub fn dir(&self) -> &Path { &self.dir }
@@ -372,7 +373,7 @@ mod native {
             log.set_len(good as u64)?;
             std::io::Seek::seek(&mut log, std::io::SeekFrom::End(0))?;
             drop(raw);
-            let mut d = Disk { dir, log, mem, replayed };
+            let mut d = Disk { times: Times::new(&dir), dir, log, mem, replayed };
             // Прежний вид снимка сразу переписывается новым.
             if old { d.checkpoint()? }
             Ok(d)
@@ -392,6 +393,7 @@ mod native {
             self.log.sync_data()?;
             let r = self.mem.ingest_as(name, bytes, kind);
             if !matches!(&r, Ok(r) if !r.again) { self.log.set_len(was)?; std::io::Seek::seek(&mut self.log, std::io::SeekFrom::End(0))?; }
+            if let Ok(r) = &r { self.times.note(if r.again { What::Again } else { What::Read }, self.mem.pieces[r.piece].hash, r.born.iter().map(|&x| x as u64).sum()) }
             r
         }
         /// Новый снимок пишется рядом и подменяет старый одним движением.

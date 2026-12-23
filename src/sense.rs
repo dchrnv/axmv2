@@ -17,32 +17,36 @@
 //! не портит.
 
 use crate::kinds;
-use crate::memory::{fnv, fnv_of, Error, Memory, Unit};
+use crate::memory::{fnv, fnv_of, Error, Memory, Piece, Unit};
 use crate::store::Id;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub const BITS: usize = 512;
 const WIDE: usize = BITS / 64;
 /// Имя файла в папке памяти.
 pub const FILE: &str = "sense.ax";
-const MAGIC: &[u8; 8] = b"AXSENSE1";
+const MAGIC: &[u8; 8] = b"AXSENSE2";
+/// Файл 0.8.0: без числа недоученных кругов.
+const FIRST: &[u8; 8] = b"AXSENSE1";
 /// Отрывок для учёбы, в словах: начало, пропуск, продолжение.
 const HEAD: usize = 25;
 const HOLE: usize = 10;
 const SPAN: usize = 60;
 /// Часть слова короче этого ничего не говорит о предмете.
 const PART_SIGNS: usize = 3;
-/// Столько слов нужно, чтобы на тексте стоило учиться.
-const LEAST: usize = 2_000;
+/// Текст короче этого, в словах, учится вместе с другими короткими.
+const SHORT: usize = 2_000;
 const BATCH: usize = 256;
 /// Отрывков за круг, не больше.
 const ROUND: usize = 120_000;
 /// Отрывков за круг, к которым стремимся на малом тексте.
 const DENSE: usize = 6_000;
 const ROUNDS: usize = 10;
-/// Доучивание: отпечатки уже есть.
-const AGAIN: usize = 4;
+/// Столько прежних отрывков повторяется за круг, даже если нового мало.
+const REPLAY: usize = 6_000;
+/// Насколько твёрдо держится прежний отпечаток, когда учёба продолжается.
+const FIRM: f32 = 0.3;
 const RATE: f32 = 0.01;
 const HEAT: f32 = 0.15;
 /// Доля признаков, спрятанных наугад, и доля спрятанных общих.
@@ -63,6 +67,10 @@ pub struct Sense {
     pub learned: Vec<u64>,
     /// Всё, что лежало в памяти при последней учёбе.
     pub seen: Vec<u64>,
+    /// Сколько кругов не доучено: у законченной учёбы ноль.
+    pub left: usize,
+    /// Каким текстам учились: недоученное продолжается, только если они те же.
+    aim: u64,
 }
 
 struct Dice(u64);
@@ -92,20 +100,23 @@ pub fn traits(m: &Memory, w: Id) -> Vec<u64> {
 pub fn words_of(m: &Memory, units: &[Unit]) -> Vec<Id> {
     units.iter().filter(|u| !u.edge).filter_map(|u| u.id.filter(|&i| m.count[i as usize] > 0).or_else(|| m.forms(u).first().map(|f| f.0))).collect()
 }
-/// Тексты, на которых можно учиться: связная речь, а не список, код или байты.
-fn fit(m: &Memory) -> Vec<(u64, Vec<Id>)> {
-    m.pieces.iter().filter_map(|p| {
-        let r = &m.rules[p.rule as usize];
-        if r.edges.is_empty() || !matches!(r.kind, kinds::SELF | kinds::DENSE) { return None }
-        let mut top = vec![];
-        for &i in m.row[p.start as usize..p.end as usize].iter().take(4000) { m.store.write_bytes(i, &mut top) }
-        if std::str::from_utf8(&top).map_or(true, |t| t.chars().any(|c| c.is_control() && !"\n\t\r\u{c}".contains(c))) { return None }
-        let w: Vec<Id> = m.row[p.start as usize..p.end as usize].iter().copied().filter(|&i| m.is_word_in(i, &r.edges)).collect();
-        (w.len() >= LEAST).then_some((p.hash, w))
-    }).collect()
+/// Слова куска, если это связная речь, а не список, код или байты.
+fn speech(m: &Memory, p: &Piece) -> Option<Vec<Id>> {
+    let r = &m.rules[p.rule as usize];
+    if r.edges.is_empty() || !matches!(r.kind, kinds::SELF | kinds::DENSE) { return None }
+    let row = &m.row[p.start as usize..p.end as usize];
+    let mut top = vec![];
+    for &i in row.iter().take(4000) { m.store.write_bytes(i, &mut top) }
+// Несколько битых байтов книгу не портят, в двоичном файле их много.
+    let (mut all, mut bad) = (0, 0);
+    for c in String::from_utf8_lossy(&top).chars() { all += 1; bad += (c == '\u{fffd}' || c.is_control() && !"\n\t\r\u{c}".contains(c)) as usize }
+    if bad * 200 > all { return None }
+    let w: Vec<Id> = row.iter().copied().filter(|&i| m.is_word_in(i, &r.edges)).collect();
+    (w.len() >= SPAN).then_some(w)
 }
 
-struct Text { off: Vec<u32>, v: Vec<u32>, n: usize }
+/// Текст признаками. `free`: места, откуда отрывок целиком лежит в одном куске.
+struct Text { off: Vec<u32>, v: Vec<u32>, free: Vec<(u32, u32)>, new: bool }
 impl Text {
     fn set(&self, a: usize, b: usize) -> Vec<u32> { let mut s = self.v[self.off[a] as usize..self.off[b] as usize].to_vec(); s.sort_unstable(); s.dedup(); s }
 }
@@ -154,81 +165,28 @@ impl Sense {
     /// Близость: у случайных отпечатков около нуля с разбросом около единицы.
     pub fn close(a: &Print, b: &Print) -> f32 { agree(a, b) as f32 / (BITS as f32).sqrt() }
 
-    /// Прочитано ли что-нибудь после последней учёбы.
-    pub fn stale(&self, m: &Memory) -> bool { m.pieces.iter().any(|p| !self.seen.contains(&p.hash)) }
+    /// Усталость: сколько вещей родили связные тексты, на которых чутьё ещё
+    /// не училось. Это внутреннее время: знакомое его не двигает.
+    pub fn fatigue(&self, m: &Memory) -> u64 {
+        let seen: HashSet<u64> = self.seen.iter().copied().collect();
+        m.pieces.iter().filter(|p| !seen.contains(&p.hash) && speech(m, p).is_some()).map(|p| p.born as u64).sum()
+    }
 
-    /// Учёба на всех связных текстах памяти. `share`: доля каждого текста с
-    /// начала, остальное не показывается. Прежний опыт сохраняется.
-    pub fn learn(&self, m: &Memory, share: f64, mut told: impl FnMut(usize, usize, f32)) -> Sense {
-        let mut texts = fit(m);
-        for t in &mut texts { t.1.truncate((t.1.len() as f64 * share) as usize) }
-        texts.retain(|t| t.1.len() >= SPAN * 4);
-        let mut new = Sense { learned: texts.iter().map(|t| t.0).collect(), seen: m.pieces.iter().map(|p| p.hash).collect(), ..Default::default() };
-        // Признаки по номерам слов; встреченные один раз ничему не учат.
-        let mut num: HashMap<u64, u32> = HashMap::new();
-        let mut keys: Vec<u64> = vec![];
-        let mut of: HashMap<Id, Vec<u32>> = HashMap::new();
-        for w in texts.iter().flat_map(|t| &t.1) {
-            of.entry(*w).or_insert_with(|| traits(m, *w).into_iter().map(|k| *num.entry(k).or_insert_with(|| { keys.push(k); keys.len() as u32 - 1 })).collect());
-        }
-        drop(num);
-        let mut seen = vec![(0u32, u32::MAX); keys.len()];
-        let mut blocks = 0u32;
-        for (_, t) in &texts {
-            for c in t.chunks(SPAN) { for w in c { for &f in &of[w] { let s = &mut seen[f as usize]; if s.1 != blocks { *s = (s.0 + 1, blocks) } } } blocks += 1 }
-        }
-        let mut to = vec![u32::MAX; keys.len()];
-        for (f, &k) in keys.iter().enumerate() {
-            if seen[f].0 < 2 { continue }
-            to[f] = new.rare.len() as u32;
-            new.rows.insert(k, to[f]);
-            new.rare.push((((blocks + 1) as f32) / (seen[f].0 as f32 + 0.5)).ln().max(0.0));
-        }
-        let n = new.rare.len();
-        let texts: Vec<Text> = texts.iter().map(|(_, t)| {
-            let (mut off, mut v) = (vec![0], vec![]);
-            for w in t { v.extend(of[w].iter().map(|&f| to[f as usize]).filter(|&f| f != u32::MAX)); off.push(v.len() as u32) }
-            Text { off, v, n: t.len() }
-        }).collect();
-        drop((of, seen, to, keys));
-
-        // Начало: прежние отпечатки, у новых признаков случайные.
-        let mut r = Dice(88172645463325252);
-        let mut e: Vec<f32> = (0..n * BITS).map(|_| (r.part() + r.part() + r.part() - 1.5) * 0.4).collect();
-        let mut w: Vec<f32> = new.rare.iter().map(|x| (x.min(8.0) / 3.0).max(0.05).ln()).collect();
-        for (k, &f) in &new.rows {
-            let Some(&old) = self.rows.get(k) else { continue };
-            for (i, x) in e[f as usize * BITS..][..BITS].iter_mut().enumerate() { *x = if self.signs[old as usize][i / 64] >> (i % 64) & 1 == 1 { 0.3 } else { -0.3 } }
-            w[f as usize] = self.weight[old as usize].ln();
-        }
-        new.signs = e.chunks_exact(BITS).map(bits).collect();
-        let (mut pace, mut pace_w) = (vec![0f32; n], vec![0f32; n]);
-        let all: usize = texts.iter().map(|t| t.n).sum();
-        // Малый текст проходится плотнее, иначе уроков слишком мало.
-        let step = (all / ROUND).max((all / DENSE).clamp(1, 20));
-        let rounds = if self.is_empty() { ROUNDS } else { AGAIN };
-        for round in 0..rounds {
-            let mut packs: Vec<(usize, Vec<usize>)> = vec![];
-            for (i, t) in texts.iter().enumerate() {
-                let mut at: Vec<usize> = (r.below(step)..t.n - SPAN).step_by(step).collect();
-                r.mix(&mut at);
-                packs.extend(at.chunks(BATCH).filter(|c| c.len() >= 32).map(|c| (i, c.to_vec())));
-            }
-            r.mix(&mut packs);
-            let mut loss = 0.0;
-            for (i, at) in &packs { loss += lesson(&texts[*i], at, &mut r, &mut e, &mut new.signs, &mut w, &mut pace, &mut pace_w) }
-            told(round + 1, rounds, loss / packs.len().max(1) as f32);
-        }
-        new.weight = w.iter().map(|x| x.exp()).collect();
-        new
+    /// Учёба от начала до конца без перерыва. `share`: доля каждого текста с
+    /// начала, остальное не показывается.
+    pub fn learn(self, m: &Memory, share: f64, mut told: impl FnMut(usize, usize)) -> Sense {
+        let mut s = Study::new(self, m, &m.pieces, share);
+        let mut round = 0;
+        while s.step() { if s.round != round { round = s.round; told(round, s.rounds) } }
+        s.done()
     }
 
     // ---------- файл ----------
 
     pub fn save(&self, path: &Path) -> Res<()> {
         let mut o = MAGIC.to_vec();
-        for x in [BITS as u32, self.len() as u32, self.learned.len() as u32, self.seen.len() as u32] { o.extend(x.to_le_bytes()) }
-        for x in self.learned.iter().chain(&self.seen) { o.extend(x.to_le_bytes()) }
+        for x in [BITS as u32, self.len() as u32, self.learned.len() as u32, self.seen.len() as u32, self.left as u32] { o.extend(x.to_le_bytes()) }
+        for x in [self.aim].iter().chain(&self.learned).chain(&self.seen) { o.extend(x.to_le_bytes()) }
         let mut rows: Vec<(u64, u32)> = self.rows.iter().map(|x| (*x.0, *x.1)).collect();
         rows.sort_unstable_by_key(|x| x.1);
         for (k, f) in rows {
@@ -249,14 +207,15 @@ impl Sense {
         let b = match std::fs::read(path) { Ok(b) => b, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None), Err(e) => return Err(e.into()) };
         const BAD: Error = Error::Damaged("файл чутья: выполните learn заново");
         let (b, sum) = b.split_last_chunk::<8>().ok_or(BAD)?;
-        if fnv(b) != u64::from_le_bytes(*sum) || !b.starts_with(MAGIC) || b.len() < 24 { return Err(BAD) }
+        if fnv(b) != u64::from_le_bytes(*sum) || !(b.starts_with(MAGIC) || b.starts_with(FIRST)) || b.len() < 36 { return Err(BAD) }
         let u = |p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
         let long = |p: usize| u64::from_le_bytes(b[p..p + 8].try_into().unwrap());
         let (n, t, k) = (u(12) as usize, u(16) as usize, u(20) as usize);
-        let top = 24 + (t + k) * 8;
+        let from = if b.starts_with(FIRST) { 24 } else { 36 };
+        let top = from + (t + k) * 8;
         let line = 16 + WIDE * 8;
         if u(8) as usize != BITS || b.len() != top + n * line { return Err(BAD) }
-        let mut s = Sense { learned: (0..t).map(|i| long(24 + i * 8)).collect(), seen: (t..t + k).map(|i| long(24 + i * 8)).collect(), ..Default::default() };
+        let mut s = Sense { learned: (0..t).map(|i| long(from + i * 8)).collect(), seen: (t..t + k).map(|i| long(from + i * 8)).collect(), left: if from == 36 { u(24) as usize } else { 0 }, aim: if from == 36 { long(28) } else { 0 }, ..Default::default() };
         for i in 0..n {
             let p = top + i * line;
             s.rows.insert(long(p), i as u32);
@@ -265,6 +224,110 @@ impl Sense {
             s.signs.push(std::array::from_fn(|k| long(p + 16 + k * 8)));
         }
         Ok(Some(s))
+    }
+}
+
+/// Учёба, которую можно прервать после любого урока и продолжить. Память ей
+/// нужна только в начале.
+///
+/// Новое проходится целиком, а из прежнего повторяется столько же, взятое
+/// наугад: иначе новое вытесняет старое.
+pub struct Study {
+    new: Sense, texts: Vec<Text>, r: Dice,
+    e: Vec<f32>, w: Vec<f32>, pace: Vec<f32>, pace_w: Vec<f32>,
+    /// Что было выучено до этой учёбы: прерванная его не дополняет.
+    was: (Vec<u64>, Vec<u64>),
+    packs: Vec<(usize, Vec<usize>)>, pub round: usize, pub rounds: usize,
+}
+impl Study {
+    pub fn new(old: Sense, m: &Memory, pieces: &[Piece], share: f64) -> Study {
+        let mut new = Sense { seen: pieces.iter().map(|p| p.hash).collect(), ..Default::default() };
+        let known: HashSet<u64> = old.learned.iter().copied().collect();
+        // Короткие тексты складываются в два общих: новый и прежний.
+        let mut raw: Vec<(bool, Vec<Id>, Vec<usize>)> = vec![(true, vec![], vec![]), (false, vec![], vec![])];
+        for p in pieces {
+            let Some(mut w) = speech(m, p) else { continue };
+            w.truncate((w.len() as f64 * share) as usize);
+            if w.len() < SPAN { continue }
+            new.learned.push(p.hash);
+            let fresh = !known.contains(&p.hash);
+            if w.len() < SHORT { let t = &mut raw[!fresh as usize]; t.1.extend(w); t.2.push(t.1.len()) } else { let n = w.len(); raw.push((fresh, w, vec![n])) }
+        }
+        // Признаки по номерам слов; встреченные один раз ничему не учат.
+        let mut num: HashMap<u64, u32> = HashMap::new();
+        let mut keys: Vec<u64> = vec![];
+        let mut of: HashMap<Id, Vec<u32>> = HashMap::new();
+        for w in raw.iter().flat_map(|t| &t.1) {
+            of.entry(*w).or_insert_with(|| traits(m, *w).into_iter().map(|k| *num.entry(k).or_insert_with(|| { keys.push(k); keys.len() as u32 - 1 })).collect());
+        }
+        drop(num);
+        let mut seen = vec![(0u32, u32::MAX); keys.len()];
+        let mut blocks = 0u32;
+        for t in &raw {
+            for c in t.1.chunks(SPAN) { for w in c { for &f in &of[w] { let s = &mut seen[f as usize]; if s.1 != blocks { *s = (s.0 + 1, blocks) } } } blocks += 1 }
+        }
+        let mut to = vec![u32::MAX; keys.len()];
+        for (f, &k) in keys.iter().enumerate() {
+            if seen[f].0 < 2 { continue }
+            to[f] = new.rare.len() as u32;
+            new.rows.insert(k, to[f]);
+            new.rare.push((((blocks + 1) as f32) / (seen[f].0 as f32 + 0.5)).ln().max(0.0));
+        }
+        let n = new.rare.len();
+        let texts: Vec<Text> = raw.into_iter().map(|(new, t, ends)| {
+            let (mut off, mut v) = (vec![0], vec![]);
+            for w in &t { v.extend(of[w].iter().map(|&f| to[f as usize]).filter(|&f| f != u32::MAX)); off.push(v.len() as u32) }
+            let mut from = 0;
+            let free = ends.into_iter().map(|e| (std::mem::replace(&mut from, e) as u32, (e - SPAN) as u32 + 1)).collect();
+            Text { off, v, free, new }
+        }).collect();
+
+        // Начало: прежние отпечатки, у новых признаков случайные.
+        let mut r = Dice(88172645463325252);
+        let mut e: Vec<f32> = (0..n * BITS).map(|_| (r.part() + r.part() + r.part() - 1.5) * 0.4).collect();
+        let mut w: Vec<f32> = new.rare.iter().map(|x| (x.min(8.0) / 3.0).max(0.05).ln()).collect();
+        for (k, &f) in &new.rows {
+            let Some(&was) = old.rows.get(k) else { continue };
+            for (i, x) in e[f as usize * BITS..][..BITS].iter_mut().enumerate() { *x = if old.signs[was as usize][i / 64] >> (i % 64) & 1 == 1 { FIRM } else { -FIRM } }
+            w[f as usize] = old.weight[was as usize].ln();
+        }
+        new.signs = e.chunks_exact(BITS).map(bits).collect();
+        new.aim = fnv(&new.learned.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<_>>());
+        let rounds = if old.left > 0 && old.aim == new.aim { old.left } else { ROUNDS };
+        let was = (old.learned, old.seen);
+        let mut s = Study { new, texts, was, r, e, w, pace: vec![0.0; n], pace_w: vec![0.0; n], packs: vec![], round: 0, rounds };
+        s.deal();
+        s
+    }
+    /// Разложить отрывки круга по урокам.
+    fn deal(&mut self) {
+        let words = |new: bool| self.texts.iter().filter(|t| t.new == new).flat_map(|t| &t.free).map(|f| (f.1 - f.0) as usize).sum::<usize>();
+        let (fresh, past) = (words(true), words(false));
+        // Малый текст проходится плотнее, иначе уроков слишком мало.
+        let step = (fresh / ROUND).max((fresh / DENSE).clamp(1, 20));
+        let again = (past / (fresh / step).max(REPLAY)).max(20);
+        for (i, t) in self.texts.iter().enumerate() {
+            let step = if t.new { step } else { again };
+            let mut at: Vec<usize> = vec![];
+            for &(a, b) in &t.free { at.extend((a as usize + self.r.below(step)..b as usize).step_by(step)) }
+            self.r.mix(&mut at);
+            self.packs.extend(at.chunks(BATCH).filter(|c| c.len() >= 32).map(|c| (i, c.to_vec())));
+        }
+        self.r.mix(&mut self.packs);
+    }
+    /// Один урок, сотые доли секунды. Ложь значит, что учёба закончена.
+    pub fn step(&mut self) -> bool {
+        if self.round == self.rounds { return false }
+        if let Some((i, at)) = self.packs.pop() { lesson(&self.texts[i], &at, &mut self.r, &mut self.e, &mut self.new.signs, &mut self.w, &mut self.pace, &mut self.pace_w); }
+        if self.packs.is_empty() { self.round += 1; if self.round < self.rounds { self.deal() } }
+        self.round < self.rounds
+    }
+    /// Что выучено. У прерванной учёбы `left` говорит, сколько кругов осталось.
+    pub fn done(mut self) -> Sense {
+        self.new.weight = self.w.iter().map(|x| x.exp()).collect();
+        self.new.left = self.rounds - self.round;
+        if self.new.left > 0 { (self.new.learned, self.new.seen) = self.was }
+        self.new
     }
 }
 

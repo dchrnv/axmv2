@@ -26,7 +26,7 @@ fn main() {
     let m: &Memory = &d.mem;
     let file = a.get(1).map(std::path::Path::new);
     let s = file.and_then(|f| Sense::load(f).unwrap()).unwrap_or_else(|| {
-        let s = Sense::default().learn(m, 0.8, |k, n, l| eprintln!("круг {k} из {n}, потеря {l:.3}"));
+        let s = Sense::default().learn(m, 0.8, |k, n| eprintln!("круг {k} из {n}"));
         if let Some(f) = file { s.save(f).unwrap() }
         s
     });

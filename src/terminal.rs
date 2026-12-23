@@ -2,7 +2,7 @@
 //! кто: пишет ответы памяти словами, чтобы их читал человек;
 //! принимает: память, команду и её слова;
 //! отдаёт: текст или пусто, если такой команды нет;
-//! зовёт: assemble, focus, memory, sense, store;
+//! зовёт: assemble, focus, memory, sense, sleep, store, times;
 //! меняет: ничего;
 //! не делает: не печатает сам: один и тот же текст отдают и программа, и служба;
 //! при замене: свободно: другие модули от вида текста не зависят.
@@ -64,6 +64,25 @@ pub fn answer(m: &Memory, cmd: &str, a: &[String]) -> Option<String> {
     Some(o)
 }
 
+/// Состояние: усталость и последние события хроники.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn state(m: &Memory, now: &str, fatigue: u64, plugged: bool, times: &[crate::times::Moment]) -> String {
+    use crate::{sleep, times::What::*};
+    let mut o = String::new();
+    say!(o, "{now}\nусталость {fatigue}: спит от {} в сети и от {} на батарее; сейчас {}", sleep::TIRED, sleep::WORN, if plugged { "в сети" } else { "на батарее" });
+    for t in times.iter().rev().take(12) {
+        let name = || m.pieces.iter().find(|p| p.hash == t.of).map_or("(неизвестно)", |p| p.name.as_str());
+        say!(o, "{}  {}", t.text(), match t.what {
+            Some(Read) => format!("прочитано {}: нового {}", name(), t.much),
+            Some(Again) => format!("показано знакомое: {}", name()),
+            Some(Slept) => format!("уснула, усталость {}", t.much),
+            Some(Woken) => format!("разбудили, осталось кругов: {}", t.much),
+            Some(Rested) => format!("выспалась, учёба заняла {} с", t.much),
+            None => "событие новой версии".into(),
+        })
+    }
+    o
+}
 /// Ответы, которым нужна цель: `path` и `weigh`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn toward(m: &Memory, sense: Option<&crate::sense::Sense>, cmd: &str, a: &[String]) -> Option<String> {
@@ -79,7 +98,7 @@ pub fn toward(m: &Memory, sense: Option<&crate::sense::Sense>, cmd: &str, a: &[S
             }
         }
         ("weigh", [goal, variants @ ..]) if !variants.is_empty() => {
-            match sense { None => say!(o, "чутьё ещё не училось (команда learn), сужу по общим словам"), Some(s) if s.stale(m) => say!(o, "после последней учёбы прочитано новое: стоит повторить learn"), _ => {} }
+            match sense { None => say!(o, "чутьё ещё не училось (команда learn), сужу по общим словам"), Some(s) if s.fatigue(m) > 0 => say!(o, "после последней учёбы прочитано новое: стоит повторить learn"), _ => {} }
             let v: Vec<&str> = variants.iter().map(|x| x.as_str()).collect();
             let Some(f) = Focus::new(m, sense, goal) else { return Some("о такой цели память ничего не знает\n".into()) };
             let mut r: Vec<_> = f.weigh(&v).into_iter().zip(v).collect();

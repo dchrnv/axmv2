@@ -17,9 +17,10 @@ fn raw(at: SocketAddr, t: &[u8]) -> String {
     String::from_utf8_lossy(&o).into_owned()
 }
 fn get(at: SocketAddr, p: &str) -> String { raw(at, format!("GET {p} HTTP/1.1\r\nHost: {at}\r\n\r\n").as_bytes()) }
-/// Поднять службу, спросить, остановить.
-fn with(dir: &PathBuf, f: impl FnOnce(SocketAddr, &Client)) {
-    let s = Service::new(Disk::open(dir).unwrap()).focus(std::time::Duration::from_millis(300));
+/// Поднять службу, спросить, остановить. Сама она здесь не учится: батарея.
+fn with(dir: &PathBuf, f: impl FnOnce(SocketAddr, &Client)) { powered(dir, || false, f) }
+fn powered(dir: &PathBuf, power: fn() -> bool, f: impl FnOnce(SocketAddr, &Client)) {
+    let s = Service::new(Disk::open(dir).unwrap()).focus(std::time::Duration::from_millis(300)).power(power);
     let d = door(0).unwrap();
     let at = d.local_addr().unwrap();
     std::thread::scope(|sc| {
@@ -149,4 +150,62 @@ fn it_learns_and_keeps_a_goal() {
         assert_eq!(get(at, &weigh), first);
         assert!(get(at, "/path?from=x").starts_with("HTTP/1.1 400") && get(at, "/weigh?goal=x").starts_with("HTTP/1.1 400"));
     });
+}
+
+fn field(at: SocketAddr, name: &str) -> u64 {
+    let s = get(at, "/state");
+    s.split_once(&format!("\"{name}\":")).and_then(|x| x.1.split([',', '}']).next()).and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("{name}: {s}"))
+}
+fn until(at: SocketAddr, what: &str, f: impl Fn(&str) -> bool) -> String {
+    for _ in 0..3000 { let s = get(at, "/state"); if f(&s) { return s } std::thread::sleep(std::time::Duration::from_millis(20)) }
+    panic!("не дождались: {what}\n{}", get(at, "/state"))
+}
+/// Разные слова, чтобы нового хватило на усталость.
+fn long(seed: u32) -> String {
+    let mut x = seed;
+    let mut r = move |n: usize| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as usize % n };
+    let (a, b, c) = (["мор", "пар", "бер", "вет", "огн", "зол", "гор", "лес", "дом", "сад"], ["ник", "ов", "ист", "ан", "ин", "ок", "ух", "ел"], ["а", "ом", "у", "ы", "е", "ами", "ах", "ой"]);
+    (0..6000).map(|i| format!("{}{}{}{}", a[r(10)], b[r(8)], c[r(8)], if i % 9 == 8 { ".\n" } else { " " })).collect()
+}
+
+#[test]
+fn it_sleeps_when_tired_and_wakes_when_asked() {
+    use axmv2::{sense, sleep, times::{Times, What}};
+    let dir = folder("sleep");
+    let what = |d: &PathBuf| Times::new(d).all().unwrap().iter().filter_map(|t| t.what).collect::<Vec<_>>();
+    // На батарее малой усталости мало: служба дремлет и не учится.
+    with(&dir, |at, c| {
+        assert_eq!(c.ask("read?name=a", long(1).as_bytes()).unwrap().0, 200);
+        let f = field(at, "fatigue");
+        assert!((sleep::TIRED..sleep::WORN).contains(&f), "{f}");
+        until(at, "дрёма", |s| s.contains("\"now\":\"rests\""));
+        // Вопрос о состоянии не будит.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let (_, t) = c.ask("terminal", b"state").unwrap();
+        assert!(String::from_utf8(t).unwrap().starts_with("дремлет"));
+        assert!(get(at, "/state").contains("\"now\":\"rests\"") && !dir.join(sense::FILE).exists());
+        // Знакомое не утомляет.
+        assert_eq!(c.ask("read?name=a", long(1).as_bytes()).unwrap().0, 200);
+        assert_eq!(field(at, "fatigue"), f);
+    });
+    assert_eq!(what(&dir), [What::Read, What::Again]);
+    // В сети засыпает и учится; вопрос будит, выключение откладывает недоспанное.
+    powered(&dir, || true, |at, _| {
+        until(at, "сон", |s| s.contains("\"now\":\"learns\""));
+        let t = std::time::Instant::now();
+        assert!(get(at, &format!("/ask?q={}", wrap("морника"))).starts_with("HTTP/1.1 200"));
+        assert!(t.elapsed().as_millis() < 1000, "спящая отвечает сразу: {:?}", t.elapsed());
+        until(at, "пробуждение", |s| s.contains("\"what\":\"woken\""));
+    });
+    assert!(dir.join(sleep::PART).exists() && !dir.join(sense::FILE).exists());
+    // Досыпает после включения; принятое посреди сна достаётся следующему.
+    powered(&dir, || true, |at, c| {
+        until(at, "сон", |s| s.contains("\"now\":\"learns\""));
+        assert_eq!(c.ask("read?name=b", long(77).as_bytes()).unwrap().0, 200);
+        until(at, "два полных сна", |s| s.matches("\"what\":\"rested\"").count() == 2 && s.contains("\"now\":\"rests\""));
+        assert_eq!(field(at, "fatigue"), 0);
+    });
+    assert!(!dir.join(sleep::PART).exists());
+    let s = sense::Sense::load(&dir.join(sense::FILE)).unwrap().unwrap();
+    assert_eq!((s.learned.len(), s.left), (2, 0));
 }

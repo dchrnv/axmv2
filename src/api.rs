@@ -2,7 +2,7 @@
 //! кто: переводит вопросы программ в вызовы памяти, а ответы в JSON;
 //! принимает: имя команды и байты;
 //! отдаёт: JSON; для `save` байты снимка;
-//! зовёт: assemble, focus, kinds, memory, passport, sense, splice, store;
+//! зовёт: assemble, focus, kinds, memory, passport, sense, sleep, splice, store, times;
 //! меняет: память (`read`, `load`, `reread`, `reset`);
 //! не делает: сам ничего не решает и не ищет;
 //! при замене: имена команд и полей JSON держит страница: менять их вместе с `page/`.
@@ -202,7 +202,14 @@ pub fn path(m: &Memory, from: &str, goal: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn weigh(m: &Memory, sense: Option<&crate::sense::Sense>, goal: &str, variants: &[&str]) -> String {
     let v = crate::focus::Focus::new(m, sense, goal).map(|f| f.weigh(variants));
-    format!("{{\"sense\":{},\"stale\":{},\"variants\":{}}}", sense.is_some(), sense.is_none_or(|s| s.stale(m)), list(v.into_iter().flatten().zip(variants), |((s, a), t)| format!("{{\"t\":{},\"score\":{s:.2},\"ahead\":{a:.3}}}", q(t))))
+    format!("{{\"sense\":{},\"stale\":{},\"variants\":{}}}", sense.is_some(), sense.is_none_or(|s| s.fatigue(m) > 0), list(v.into_iter().flatten().zip(variants), |((s, a), t)| format!("{{\"t\":{},\"score\":{s:.2},\"ahead\":{a:.3}}}", q(t))))
+}
+
+/// Что с памятью сейчас: на ногах, дремлет или учится, насколько устала, что было недавно.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn state(now: &str, round: usize, rounds: usize, fatigue: u64, plugged: bool, times: &[crate::times::Moment]) -> String {
+    format!("{{\"now\":{},\"round\":{round},\"rounds\":{rounds},\"fatigue\":{fatigue},\"sleeps\":{{\"plugged\":{},\"battery\":{}}},\"plugged\":{plugged},\"times\":{}}}", q(now), crate::sleep::TIRED, crate::sleep::WORN,
+        list(times.iter().rev().take(20), |t| format!("{{\"when\":{},\"zone\":{},\"at\":{},\"what\":{},\"much\":{}}}", t.when, t.zone, q(&t.text()), q(&t.what.map_or("?".into(), |w| format!("{w:?}").to_lowercase())), t.much)))
 }
 
 pub fn call(m: &mut Memory, cmd: &str, arg: &[u8]) -> Vec<u8> {

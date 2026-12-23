@@ -25,9 +25,13 @@ pub mod seek_signs;
 pub mod sense;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod serve;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sleep;
 pub mod splice;
 pub mod store;
 pub mod terminal;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod times;
 pub use memory::{Error, Memory, Report};
 
 /// Показать байты: текстом, а если это не текст, шестнадцатерично.

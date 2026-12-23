@@ -399,7 +399,7 @@ fn sense_knows_the_subject_without_common_words() {
     let mut m = Memory::new();
     m.ingest("a", topics(12_000).as_bytes()).unwrap();
     let before = m.save();
-    let s = Sense::default().learn(&m, 1.0, |_, _, _| ());
+    let s = Sense::default().learn(&m, 1.0, |_, _| ());
     assert!(m.save() == before, "учёба не меняет память");
     let judge = |m: &Memory, s: &Sense| {
         let v = Focus::new(m, Some(s), "море волна парус").unwrap().weigh(&["якорь чайка шторм", "пепел искра дым"]);
@@ -424,11 +424,11 @@ fn sense_knows_the_subject_without_common_words() {
     std::fs::write(&f, &good[..good.len() / 2]).unwrap();
     assert!(Sense::load(&f).is_err());
     // Новое чтение видно, доучивание сохраняет прежнее.
-    assert!(!t.stale(&m));
+    assert!(t.fatigue(&m) == 0);
     m.ingest("b", verse(900).as_bytes()).unwrap();
-    assert!(t.stale(&m));
-    let more = t.learn(&m, 1.0, |_, _, _| ());
-    assert!(!more.stale(&m) && more.len() > t.len());
+    assert!(t.fatigue(&m) > 0);
+    let more = t.clone().learn(&m, 1.0, |_, _| ());
+    assert!(more.fatigue(&m) == 0 && more.len() > t.len());
     judge(&m, &more);
 }
 #[test]
@@ -453,4 +453,93 @@ fn a_path_is_made_of_what_was_read() {
     assert!(f.paths("квазар").is_empty(), "неизвестное начало никуда не ведёт");
     assert!(Focus::new(&m, None, "").is_none());
     assert!(m.save() == before);
+}
+
+#[test]
+fn sleep_broken_and_resumed_gives_the_same() {
+    use axmv2::{sense::{Sense, Study}, sleep};
+    let mut m = Memory::new();
+    m.ingest("a", topics(5000).as_bytes()).unwrap();
+    let whole = Sense::default().learn(&m, 1.0, |_, _| ());
+    // Прерванная в памяти учёба продолжается с того же урока: итог тот же до бита.
+    let d = dir("sleep");
+    std::fs::create_dir_all(&d).unwrap();
+    let mut n = sleep::Night::begin(&d, &m).unwrap();
+    let mut k = 0;
+    while !n.go(|_| { k += 1; k % 7 == 0 }) {}
+    n.end().unwrap();
+    whole.save(&d.join("whole.ax")).unwrap();
+    assert!(std::fs::read(d.join("whole.ax")).unwrap() == std::fs::read(d.join("sense.ax")).unwrap());
+    assert!(sleep::Night::begin(&d, &m).is_none(), "нового нет, спать незачем");
+    // Отложенная на диск помнит, сколько осталось, и не выдаёт себя за законченную.
+    m.ingest("b", format!("{}{}", verse(900), topics(3000)).as_bytes()).unwrap();
+    let mut n = sleep::Night::begin(&d, &m).unwrap();
+    let mut k = 0;
+    while n.round() < 3 { k += 1; n.go(|s| s.round >= 3 || k > 100_000); }
+    let rounds = n.rounds();
+    n.lay().unwrap();
+    let part = Sense::load(&d.join("sense.part")).unwrap().unwrap();
+    assert_eq!(part.left, rounds - 3);
+    assert!(part.fatigue(&m) > 0 && part.learned.len() == 1);
+    assert_eq!(sleep::Night::begin(&d, &m).unwrap().rounds(), rounds - 3);
+    // Пришло ещё новое: оно проходит полный курс.
+    m.ingest("c", topics(4100).as_bytes()).unwrap();
+    assert_eq!(sleep::Night::begin(&d, &m).unwrap().rounds(), rounds);
+    // Испорченный черновик не мешает: учёба начинается с последнего готового.
+    std::fs::write(d.join("sense.part"), b"AXSENSE2 not").unwrap();
+    assert_eq!(Study::new(Sense::load(&d.join("sense.ax")).unwrap().unwrap(), &m, &m.pieces, 1.0).rounds, sleep::Night::begin(&d, &m).unwrap().rounds());
+    // Битый байт книгу не портит, шум речью не считается.
+    let mut m = Memory::new();
+    m.ingest("a", &[&[0xb0], topics(3000).as_bytes()].concat()).unwrap();
+    m.ingest("шум", &noise(30_000, 5)).unwrap();
+    assert_eq!(Sense::default().fatigue(&m), m.pieces[0].born as u64);
+    // Короткие записи учатся вместе.
+    let mut m = Memory::new();
+    m.ingest("a", topics(5000).as_bytes()).unwrap();
+    for i in 0..40 { m.ingest(&i.to_string(), topics(5000).chars().skip(i * 401).take(700).collect::<String>().as_bytes()).unwrap(); }
+    let s = Sense::default().learn(&m, 1.0, |_, _| ());
+    assert!(s.learned.len() > 30, "{}", s.learned.len());
+    assert_eq!(s.fatigue(&m), 0);
+}
+#[test]
+fn power_is_read_from_the_system() {
+    use axmv2::sleep::{due, plugged_at, TIRED, WORN};
+    let d = dir("power");
+    assert!(plugged_at(&d), "ничего не известно: считается, что в сети");
+    let put = |n: &str, f: &[(&str, &str)]| { std::fs::create_dir_all(d.join(n)).unwrap(); for (k, v) in f { std::fs::write(d.join(n).join(k), format!("{v}\n")).unwrap() } };
+    put("mouse", &[("type", "Battery"), ("scope", "Device")]);
+    assert!(plugged_at(&d), "батарея мыши не в счёт");
+    put("BAT0", &[("type", "Battery"), ("status", "Discharging")]);
+    put("AC", &[("type", "Mains"), ("online", "0")]);
+    assert!(!plugged_at(&d));
+    put("AC", &[("online", "1")]);
+    assert!(plugged_at(&d));
+    assert!(due(TIRED, true) && !due(TIRED, false) && due(WORN, false) && !due(TIRED - 1, true));
+}
+#[test]
+fn the_chronicle_keeps_the_hour() {
+    use axmv2::times::{Moment, Times, What};
+    let d = dir("times");
+    let mut k = Disk::open(&d).unwrap();
+    k.ingest("a", verse(50).as_bytes(), None).unwrap();
+    k.ingest("a", verse(50).as_bytes(), None).unwrap();
+    let t = Times::new(&d);
+    let all = t.all().unwrap();
+    assert_eq!(all.iter().map(|x| x.what).collect::<Vec<_>>(), [Some(What::Read), Some(What::Again)]);
+    assert!(all[0].of == k.mem.pieces[0].hash && all[0].much > 0 && all[1].much == 0 && all[1].when >= all[0].when);
+    // Обрыв посреди строки: теряется только она, следующая встаёт на место.
+    let f = d.join("times.ax");
+    let mut b = std::fs::read(&f).unwrap();
+    b.extend([7; 13]);
+    std::fs::write(&f, &b).unwrap();
+    assert_eq!(t.all().unwrap(), all);
+    t.note(What::Slept, 0, 5);
+    assert_eq!(t.all().unwrap().len(), 3);
+    // Испорченная строка пропускается, остальные целы.
+    let mut b = std::fs::read(&f).unwrap();
+    b[8 + 45] ^= 1;
+    std::fs::write(&f, &b).unwrap();
+    assert_eq!(t.all().unwrap().len(), 2);
+    let at = |when, zone| Moment { when, zone, what: None, of: 0, much: 0 }.text();
+    assert_eq!([at(0, 0), at(1_709_164_800, 60), at(1_798_761_599, 60), at(0, -60)], ["1970-01-01 00:00", "2024-02-29 01:00", "2027-01-01 00:59", "1969-12-31 23:00"]);
 }

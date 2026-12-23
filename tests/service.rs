@@ -171,7 +171,7 @@ fn long(seed: u32) -> String {
 #[test]
 fn it_sleeps_when_tired_and_wakes_when_asked() {
     use axmv2::{sense, sleep, times::{Times, What}};
-    let dir = folder("sleep");
+    let dir = folder("tired");
     let what = |d: &PathBuf| Times::new(d).all().unwrap().iter().filter_map(|t| t.what).collect::<Vec<_>>();
     // На батарее малой усталости мало: служба дремлет и не учится.
     with(&dir, |at, c| {

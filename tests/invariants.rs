@@ -595,3 +595,24 @@ fn patterns_have_no_names() {
     for at in [0, 9, good.len() / 2, good.len() - 1] { let mut b = good.clone(); b[at] ^= 8; std::fs::write(d.join(FILE), &b).unwrap(); assert!(Frames::load(&d.join(FILE)).is_err()); }
     assert_eq!(all(&Frames::of(&d, &m).unwrap(), &m), all(&grown, &m), "испорченный файл собирается заново");
 }
+
+/// Отрывок для языковой модели стоит в тексте дословно, а оглавление с теми
+/// же словами уступает связному тексту.
+#[test]
+fn whole_passages() {
+    let mut m = Memory::new();
+    let list: String = (1..60).map(|i| format!("Маяк . . . . . . . . {i} Смотритель . . . . . . {} ", i + 1)).collect();
+    let tale = "Смотритель поднялся наверх и зажёг маяк. Море было тёмным, но корабли уже видели свет. Утром он гасил огонь и спал до полудня. ";
+    m.ingest("оглавление", list.as_bytes()).unwrap();
+    m.ingest("рассказ", format!("{}{tale}{}", verse(1), verse(2)).as_bytes()).unwrap();
+    let v = axmv2::recall::recall(&m, "кто смотритель и где маяк", 5);
+    assert!(!v.is_empty() && v.len() <= 5);
+    assert_eq!(m.pieces[v[0].piece].name, "рассказ", "{}", v[0].text(&m));
+    assert!(v[0].text(&m).contains("Смотритель поднялся наверх и зажёг маяк."));
+    for p in &v {
+        let whole = String::from_utf8(m.piece_bytes(&m.pieces[p.piece])).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(whole.contains(&p.text(&m)) && p.from < p.to);
+        assert!(v.iter().filter(|x| x.piece == p.piece).count() <= 2);
+    }
+    assert!(axmv2::recall::recall(&m, "", 5).is_empty() && axmv2::recall::recall(&m, "ъъъъ", 5).is_empty());
+}

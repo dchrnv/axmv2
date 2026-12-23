@@ -2,17 +2,17 @@
 //! кто: программа для терминала;
 //! принимает: папку памяти, команду и её слова;
 //! отдаёт: текст на экран;
-//! зовёт: api, disk, frames, kinds, passport, sense, serve, sleep, terminal, times;
+//! зовёт: api, disk, frames, kinds, mcp, passport, sense, serve, sleep, terminal, times;
 //! меняет: файлы в папке памяти (`read`, `reread`, `learn`); если работает служба, просит об этом её;
 //! не делает: не решает, как резать и искать: только зовёт память и печатает;
 //! при замене: свободно: на память и другие модули не влияет.
-use axmv2::{api, disk::Disk, frames::Frames, kinds, sense::{self, Sense}, serve, sleep, terminal, times::Times};
+use axmv2::{api, disk::Disk, frames::Frames, kinds, mcp, sense::{self, Sense}, serve, sleep, terminal, times::Times};
 use std::time::Instant;
 
 const HELP: &str = "axmv2 <папка> read [--as self|games|dense|json|words] <файлы…> | ask <вопрос> | shelves | make [слово] | reread | new <текст>
 axmv2 <папка> path <начало> <цель> | weigh <цель> <варианты…> | learn | state
-axmv2 <папка> pattern [слово или фраза]
-axmv2 <папка> serve [порт] | stop | unit
+axmv2 <папка> pattern [слово или фраза] | recall <вопрос> | books
+axmv2 <папка> serve [порт] | stop | unit | mcp
 axmv2 guide | passport [модуль] | version";
 
 fn die(t: impl std::fmt::Display) -> ! { eprintln!("{t}"); std::process::exit(1) }
@@ -46,8 +46,9 @@ fn main() {
     }
     if a.len() < 2 { die(HELP) }
     let (dir, cmd, rest) = (&a[0], a[1].as_str(), &a[2..]);
-    if !["read", "ask", "shelves", "make", "reread", "new", "path", "weigh", "pattern", "learn", "state", "serve", "stop", "unit"].contains(&cmd) { die(format!("не знаю такой команды: {cmd}\n{HELP}")) }
+    if !["read", "ask", "recall", "books", "shelves", "make", "reread", "new", "path", "weigh", "pattern", "learn", "state", "serve", "stop", "unit", "mcp"].contains(&cmd) { die(format!("не знаю такой команды: {cmd}\n{HELP}")) }
     if cmd == "unit" { return unit(dir, rest) }
+    if cmd == "mcp" { if let Err(e) = mcp::run(dir.as_ref()) { die(e) } return }
     match (serve::Client::find(dir), cmd) {
         (Some(s), "serve") => println!("служба уже работает: http://{}", s.at()),
         (Some(s), _) => remote(&s, cmd, rest),

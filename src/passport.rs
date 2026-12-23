@@ -8,12 +8,12 @@
 //! при замене: новый модуль добавляется в `FILES`; проверка сверяет поле «зовёт» с кодом.
 
 /// Все модули по порядку пути данных.
-pub const FILES: [(&str, &str); 23] = [
+pub const FILES: [(&str, &str); 25] = [
     ("kinds", include_str!("kinds.rs")), ("seek_signs", include_str!("seek_signs.rs")), ("seek_borders", include_str!("seek_borders.rs")),
     ("seek_parts", include_str!("seek_parts.rs")), ("seek_repeats", include_str!("seek_repeats.rs")), ("seek_frames", include_str!("seek_frames.rs")), ("array", include_str!("array.rs")), ("store", include_str!("store.rs")),
     ("memory", include_str!("memory.rs")), ("assemble", include_str!("assemble.rs")), ("splice", include_str!("splice.rs")),
     ("frames", include_str!("frames.rs")), ("sense", include_str!("sense.rs")), ("focus", include_str!("focus.rs")),
-    ("sleep", include_str!("sleep.rs")), ("times", include_str!("times.rs")), ("disk", include_str!("disk.rs")), ("api", include_str!("api.rs")), ("terminal", include_str!("terminal.rs")), ("serve", include_str!("serve.rs")), ("main", include_str!("main.rs")),
+    ("recall", include_str!("recall.rs")), ("sleep", include_str!("sleep.rs")), ("times", include_str!("times.rs")), ("disk", include_str!("disk.rs")), ("api", include_str!("api.rs")), ("terminal", include_str!("terminal.rs")), ("serve", include_str!("serve.rs")), ("mcp", include_str!("mcp.rs")), ("main", include_str!("main.rs")),
     ("passport", include_str!("passport.rs")), ("lib", include_str!("lib.rs")),
 ];
 /// Поля паспорта. Обязательны все.

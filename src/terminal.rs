@@ -2,7 +2,7 @@
 //! кто: пишет ответы памяти словами, чтобы их читал человек;
 //! принимает: память, команду и её слова;
 //! отдаёт: текст или пусто, если такой команды нет;
-//! зовёт: assemble, focus, frames, memory, sense, sleep, store, times;
+//! зовёт: assemble, focus, frames, memory, recall, sense, sleep, store, times;
 //! меняет: ничего;
 //! не делает: не печатает сам: один и тот же текст отдают и программа, и служба;
 //! при замене: свободно: другие модули от вида текста не зависят.
@@ -19,6 +19,8 @@ fn top(m: &Memory, shelf: u8, n: usize) -> String {
     v.sort_by_key(|&i| std::cmp::Reverse(c(i)));
     format!("{k}: {}", v.iter().take(n).map(|&i| format!("{}·{}", m.store.text(i).replace('\n', "⏎"), c(i))).collect::<Vec<_>>().join(" | "))
 }
+/// Имя текста без расширения.
+fn title(m: &Memory, piece: usize) -> &str { let n = m.pieces[piece].name.as_str(); n.strip_suffix(".txt").unwrap_or(n) }
 /// `a`: слова после команды.
 pub fn answer(m: &Memory, cmd: &str, a: &[String]) -> Option<String> {
     let mut o = String::new();
@@ -54,6 +56,12 @@ pub fn answer(m: &Memory, cmd: &str, a: &[String]) -> Option<String> {
             for p in places { say!(o, "— [{} {}%] {}", m.pieces[p.piece].name, (p.at - m.pieces[p.piece].start) as u64 * 100 / (m.pieces[p.piece].end - m.pieces[p.piece].start) as u64, m.text(p.from, p.to)) }
             say!(o, "{dt:?}");
         }
+        "recall" => {
+            let v = crate::recall::recall(m, &a.join(" "), 5);
+            if v.is_empty() { say!(o, "в прочитанном об этом ничего не нашлось") }
+            for (i, p) in v.iter().enumerate() { say!(o, "[{}] {}, {}% от начала\n{}\n", i + 1, title(m, p.piece), p.at(m), p.text(m)) }
+        }
+        "books" => for i in 0..m.pieces.len() { say!(o, "{}", title(m, i)) },
         "new" => {
             let u = m.read(a.join(" ").as_bytes());
             for (u, s) in u.iter().zip(m.surprise(&u)) { if !u.edge { o += &format!("{}[{s:.0}{}] ", crate::show(&u.bytes), if u.id.is_none() { "*" } else { "" }) } }

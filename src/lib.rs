@@ -17,8 +17,11 @@ pub mod focus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod frames;
 pub mod kinds;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp;
 pub mod memory;
 pub mod passport;
+pub mod recall;
 pub mod seek_borders;
 pub mod seek_frames;
 pub mod seek_parts;
